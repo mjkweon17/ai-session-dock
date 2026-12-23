@@ -1,0 +1,44 @@
+{
+  "name": "ai-session-dock",
+  "publisher": "mjkweon17",
+  "displayName": "AI Session Dock",
+  "description": "Find and reopen local Codex and Claude Code sessions in VS Code. Track running work and unread replies from one sidebar.",
+  "version": "1.8.1",
+  "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/mjkweon17/ai-session-dock.git" },
+  "homepage": "https://github.com/mjkweon17/ai-session-dock#readme",
+  "bugs": { "url": "https://github.com/mjkweon17/ai-session-dock/issues" },
+  "keywords": ["codex", "claude code", "session manager", "sidebar", "mcp"],
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Other"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "main": "./src/extension.js",
+  "scripts": { "test": "node --test test/*.test.js", "package": "python3 scripts/package.py" },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "ai-session-dock", "title": "AI Session Dock", "icon": "media/sessions.svg" }
+      ]
+    },
+    "views": {
+      "ai-session-dock": [
+        { "id": "aiSessionDock.list", "name": "AI Session Dock", "type": "webview" }
+      ]
+    },
+    "commands": [
+      { "command": "aiSessionDock.show", "title": "Show Sessions", "category": "AI Session Dock" },
+      { "command": "aiSessionDock.refresh", "title": "Refresh Sessions", "category": "AI Session Dock", "icon": "$(refresh)" },
+      { "command": "aiSessionDock.new", "title": "New Session", "category": "AI Session Dock" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "aiSessionDock.refresh", "when": "view == aiSessionDock.list", "group": "navigation" }
+      ]
+    }
+  }
+}

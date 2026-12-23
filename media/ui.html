@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src {{cspSource}} 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}';">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="{{css}}">
+  <style nonce="{{nonce}}">{{icons}}</style>
+  <title>AI Session Dock</title>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="search-icon" viewBox="0 0 16 16"><circle cx="6.7" cy="6.7" r="4.8"/><path d="m10.5 10.5 4 4"/></symbol>
+    <symbol id="clear-icon" viewBox="0 0 16 16"><path d="m4 4 8 8M4 12l8-8"/></symbol>
+    <symbol id="edit-icon" viewBox="0 0 16 16"><path d="m2 14 1-4 8.2-8.2q.8-.8 1.6 0l1.4 1.4q.8.8 0 1.6L6 13zM9.8 3.2l3 3"/></symbol>
+    <symbol id="pin-icon" viewBox="0 0 16 16"><path d="m8 1.2 2.05 4.21 4.65.66-3.36 3.29.8 4.64L8 11.8 3.86 14l.8-4.64L1.3 6.07l4.65-.66Z"/></symbol>
+    <symbol id="more-icon" viewBox="0 0 16 16"><path stroke-width="2.6" d="M2.8 8h.01M8 8h.01M13.2 8h.01"/></symbol>
+    <symbol id="refresh-icon" viewBox="0 0 16 16"><path d="M14 2v4H10M14 6A6 6 0 1 0 13.5 11"/></symbol>
+    <symbol id="switch-icon" viewBox="0 0 16 16"><path d="M2 5h12l-3-3M14 11H2l3 3"/></symbol>
+    <symbol id="arrow-icon" viewBox="0 0 16 16"><path d="m3.5 6 4.5 4.5L12.5 6"/></symbol>
+  </svg>
+  <header>
+    <div class="actions">
+      <select id="scope" aria-label="프로젝트 범위" title="프로젝트 범위 선택">
+        <option value="workspace">현재 작업 영역</option>
+        <option value="all">모든 프로젝트</option>
+      </select>
+      <button id="new" title="Codex 또는 Claude Code에서 시작"><span aria-hidden="true">＋</span>새 세션</button>
+    </div>
+    <div class="searchbox">
+      <svg aria-hidden="true"><use href="#search-icon"/></svg>
+      <input id="search" type="text" aria-label="제목이나 이슈 번호 검색" title="↓ 목록 이동 · Enter 첫 결과 열기 · Ctrl+Enter 옆에서 열기" placeholder="제목이나 이슈 번호 검색" spellcheck="false" autocomplete="off">
+      <button class="icon" id="clear" hidden title="검색어 지우기" aria-label="검색어 지우기"><svg aria-hidden="true"><use href="#clear-icon"/></svg></button>
+    </div>
+    <nav aria-label="대화 필터">
+      <button data-provider="all" aria-pressed="true">전체<span></span></button>
+      <button data-provider="codex">Codex<span></span></button>
+      <button data-provider="claude">Claude<span></span></button>
+    </nav>
+    <div id="states" role="group" aria-label="세션 상태 필터">
+      <button data-state="open" aria-pressed="false" title="이 창에 열린 세션만 표시합니다. 작업 중 또는 완료와 함께 선택할 수 있습니다.">열린 탭 <span>0</span></button>
+      <button data-state="running" aria-pressed="false" title="응답을 작성하거나 도구를 실행 중인 세션">작업 중 <span>0</span></button>
+      <button data-state="unread" aria-pressed="false" title="새 응답을 아직 AI Session Dock에서 확인하지 않은 세션">완료 <span>0</span></button>
+    </div>
+  </header>
+  <div id="progress" role="status" aria-live="polite"></div>
+  <main aria-label="세션 목록" tabindex="-1">
+    <div id="alerts" role="alert"></div>
+    <div id="groups"></div>
+    <div id="empty" hidden>
+      <p></p>
+      <button></button>
+    </div>
+  </main>
+  <section id="mcp" aria-label="MCP 연결" hidden>
+    <div class="mcp-head">
+      <button id="mcp-toggle" aria-expanded="false" aria-controls="mcp-details">
+        <svg aria-hidden="true"><use href="#arrow-icon"/></svg>
+        <strong>MCP 연결</strong>
+        <span id="mcp-summary"></span>
+      </button>
+      <button class="icon" id="mcp-refresh" aria-label="MCP 상태 새로 고침" title="현재 폴더에서 MCP 연결을 다시 확인합니다. 등록한 서버가 실행될 수 있습니다.">
+        <svg aria-hidden="true"><use href="#refresh-icon"/></svg>
+      </button>
+    </div>
+    <div id="mcp-details" hidden>
+      <div class="mcp-meta">
+        <span id="mcp-folder"></span>
+        <select id="mcp-folders" aria-label="MCP 확인 폴더" hidden></select>
+        <span id="mcp-time" aria-live="polite"></span>
+      </div>
+      <div id="mcp-notice" role="status"></div>
+      <div class="mcp-columns mcp-labels" hidden><span>서버</span><span>Codex</span><span>Claude Code</span></div>
+      <div id="mcp-list"></div>
+    </div>
+  </section>
+  <footer id="usage" aria-label="남은 사용량" hidden>
+    <div class="usage-head">
+      <button id="usage-toggle" aria-controls="usage-details" aria-expanded="true">
+        <svg aria-hidden="true"><use href="#arrow-icon"/></svg>
+        <strong>남은 사용량</strong>
+        <span id="usage-updated" aria-live="polite"></span>
+        <span id="usage-summary" hidden></span>
+      </button>
+      <button class="icon" id="usage-refresh" aria-label="사용량 새로 고침" title="두 계정의 사용량 새로 고침">
+        <svg aria-hidden="true"><use href="#refresh-icon"/></svg>
+      </button>
+    </div>
+    <div id="usage-details">
+      <div class="usage-legend">
+        <span>기간 · 남은 비율</span>
+        <button id="usage-clock" title="초기화 시각과 남은 시간 전환">
+          <span>초기화 (KST)</span><svg aria-hidden="true"><use href="#switch-icon"/></svg>
+        </button>
+      </div>
+      <div id="usage-accounts"></div>
+    </div>
+  </footer>
+  <div id="menu" hidden role="menu" aria-label="세션 작업">
+    <button role="menuitem" data-command="open">열기<span>Enter</span></button>
+    <button role="menuitem" data-command="beside">옆에서 열기<span>Ctrl+Enter</span></button>
+    <hr>
+    <button role="menuitem" data-command="rename">제목 변경<span>F2</span></button>
+    <button role="menuitem" data-command="pin"></button>
+  </div>
+  <script nonce="{{nonce}}" src="{{usage}}"></script>
+  <script nonce="{{nonce}}" src="{{mcp}}"></script>
+  <script nonce="{{nonce}}" src="{{searchTitle}}"></script>
+  <script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>
