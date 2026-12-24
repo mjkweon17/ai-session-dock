@@ -36,7 +36,7 @@ function fixture(t, auth, limits) {
   const reader = createCodexUsage({ binary: process.execPath, cwd, env: { HOME: cwd } });
   t.after(() => {
     reader.dispose();
-    fs.rmSync(cwd, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
   });
   function requests() {
     const file = path.join(cwd, 'requests');

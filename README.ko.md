@@ -14,7 +14,7 @@
 
 ## 시작하기
 
-GitHub에서 설치 파일을 내려받으면 별도 빌드가 필요 없습니다. 아직 VS Code Marketplace에는 게시하지 않았습니다. 데스크톱 VS Code 1.100 이상에서 신뢰하는 작업 폴더를 여세요. WSL(Linux x64)에서 동작을 확인했고, Windows와 macOS는 모의 환경에서 경로 탐색을 검증했습니다.
+GitHub에서 설치 파일을 내려받으면 별도 빌드가 필요 없습니다. 아직 VS Code Marketplace에는 게시하지 않았습니다. 데스크톱 VS Code 1.100 이상에서 신뢰하는 작업 폴더를 여세요. Windows x64, macOS(Apple Silicon), Ubuntu x64에서 VSIX 설치와 활성화를 확인했습니다. WSL(Linux x64)에서는 로컬 도구 연동도 검증했습니다. [검증 범위 보기](docs/guide.ko.md#자동-검사)
 
 계정과 사용량의 자동 조회를 원치 않으면 **사이드바를 처음 열기 전에** `aiSessionDock.usageMode`를 `manual` 또는 `off`로 설정하세요. 기본값 `auto`에서는 사용량 패널을 접어도 사이드바가 보이면 서비스에 연결할 수 있습니다. MCP 연결을 허용하면 등록된 서버가 실행될 수 있습니다. [데이터 처리와 외부 연결 안내](PRIVACY.ko.md)
 

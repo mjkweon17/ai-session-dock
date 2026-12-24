@@ -4,10 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { tmpdir } = require('node:os');
 const { findBinary, sdkCandidates, workerEnv, codexEnv } = require('../src/runtime');
 
 function fixture(t) {
-  const home = fs.mkdtempSync(path.join(__dirname, 'runtime home-'));
+  const home = fs.mkdtempSync(path.join(tmpdir(), 'runtime home-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const write = (...parts) => {
     const file = path.join(home, ...parts);

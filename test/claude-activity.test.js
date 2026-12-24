@@ -10,7 +10,7 @@ const { claudeActivityPath, readClaudeActivity } = require('../src/claude-activi
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(__dirname, '.claude-activity-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const item = { id: randomUUID(), cwd: '/demo/project', provider: 'claude' };
+  const item = { id: randomUUID(), cwd: path.join(dir, 'project'), provider: 'claude' };
   item.activityPath = claudeActivityPath(item, { CLAUDE_CONFIG_DIR: dir });
   fs.mkdirSync(path.dirname(item.activityPath), { recursive: true });
   const append = (type, fields = {}, at = Date.now()) => {
@@ -22,14 +22,21 @@ function fixture(t) {
   return { item, append, read };
 }
 
-test('Claude activity paths match Linux SDK encoding and validate the session ID', () => {
+test('Claude activity paths match native SDK encoding and validate the session ID', () => {
   const id = randomUUID();
-  const env = { HOME: '/home/tester' };
-  assert.equal(claudeActivityPath({ id, cwd: '/demo/a.b/space dir/' }, env),
-    '/home/tester/.claude/projects/-demo-a-b-space-dir/' + id + '.jsonl');
-  const folder = claudeActivityPath({ id, cwd: '/demo/' + 'x'.repeat(210) }, env);
-  assert.match(path.basename(path.dirname(folder)), /^-demo-x{194}-[a-z0-9]+$/);
-  assert.equal(claudeActivityPath({ id: '../' + id, cwd: '/demo' }, env), undefined);
+  const windows = process.platform === 'win32';
+  const root = windows ? 'C:/' : '/';
+  const env = { HOME: path.join(root, 'home', 'tester') };
+  const project = path.join(root, 'demo');
+  const prefix = windows ? 'C--demo-' : '-demo-';
+  const cwd = path.join(project, 'a.b', 'space dir') + path.sep;
+  assert.equal(claudeActivityPath({ id, cwd }, env),
+    path.join(env.HOME, '.claude', 'projects', prefix + 'a-b-space-dir', id + '.jsonl'));
+  const folder = claudeActivityPath({ id, cwd: path.join(project, 'x'.repeat(210)) }, env);
+  const name = path.basename(path.dirname(folder));
+  assert.equal(name.slice(0, 200), prefix.padEnd(200, 'x'));
+  assert.match(name.slice(200), /^-[a-z0-9]+$/);
+  assert.equal(claudeActivityPath({ id: '../' + id, cwd: project }, env), undefined);
   assert.equal(claudeActivityPath({ id, cwd: './relative' }, env), undefined);
 });
 

@@ -53,7 +53,7 @@ function setup(t) {
     });
     return list;
   }
-  t.after(()=>{list?.dispose();fs.rmSync(cwd,{recursive:true,force:true});});
+  t.after(()=>{list?.dispose();fs.rmSync(cwd,{recursive:true,force:true,maxRetries:3});});
   return {create, key, file, append, latest, store, messages, memory, cwd};
 }
 
@@ -158,7 +158,7 @@ test('status timestamps can resurface older conversations, and activity is priva
   assert.ok(latest().updatedAt > recent.updatedAt);
   list.publish();
   assert.equal(messages.at(-1).items[0].key,key);
-  list.workspaceRoots=()=>[cwd+'/another'];
+  list.workspaceRoots=()=>[path.join(cwd, 'another')];
   await list.refresh();
   assert.equal(list.activity.watchers.size,0);
   assert.equal(messages.at(-1).items.length,0);
@@ -188,7 +188,7 @@ test('a new Claude file is discovered and watched through completion without mod
   const original = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR=config;
   const { claudeActivityPath } = require('../src/claude-activity');
-  const item = {provider:'claude',cwd:'/tmp/example',id:randomUUID(),title:'test'};
+  const item = {provider:'claude',cwd:path.join(config, 'example'),id:randomUUID(),title:'test'};
   const key = 'claude:'+item.id;
   const file = claudeActivityPath(item);
   fs.mkdirSync(path.dirname(file),{recursive:true});
@@ -201,7 +201,7 @@ test('a new Claude file is discovered and watched through completion without mod
     monitor.dispose();
     if (original === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR=original;
-    fs.rmSync(config,{recursive:true,force:true});
+    fs.rmSync(config,{recursive:true,force:true,maxRetries:3});
   });
   await monitor.sync(maps,[]);
   const line = (type,message)=>JSON.stringify({type,message,sessionId:item.id,timestamp:new Date().toISOString()})+'\n';
@@ -231,13 +231,7 @@ test('activity updates batch unique keys, including the running fallback and exp
   fs.copyFileSync(file,path2);
   await monitor.inspect(file,list.find(key));
   await monitor.inspect(path2,list.find(other));
-  const checks=[];
-  const inspect=monitor.inspect.bind(monitor);
-  monitor.inspect=(...args)=>{
-    const result=inspect(...args);
-    checks.push(result);
-    return result;
-  };
+  const checks=t.mock.method(monitor,'inspectChanged');
   monitor.check();
   assert.deepEqual([...monitor.pending.keys()],[file,path2]);
   append('task_complete');
@@ -247,9 +241,10 @@ test('activity updates batch unique keys, including the running fallback and exp
   assert.deepEqual([...monitor.running],[path2]);
   await monitor.acknowledge(key,monitor.get(key));
   assert.deepEqual(changes[1],[key]);
-  // Let the throttled running fallback consume its pending checks before simulating expiry.
-  await eventually(()=>monitor.pending.size===0);
-  await Promise.all(checks);
+  // The timers leave pending before stat() finishes. Wait for both full reads
+  // so neither can restore the real timestamp after we simulate expiry.
+  await eventually(()=>checks.mock.callCount()===2);
+  await Promise.all(checks.mock.calls.map(call=>call.result));
   monitor.events.get(other).at = Date.now() - 31*60_000;
   monitor.check();
   await eventually(()=>changes.length===3);
@@ -428,8 +423,14 @@ test('a moved session directory is watched again and stale watcher callbacks are
     return { on(){}, close(){} };
   };
   await list.refresh();
-  callbacks[0]('rename', path.basename(cwd));
-  assert.equal(monitor.watchers.size, 0);
+  const moved = cwd + '-moved';
+  fs.renameSync(cwd, moved);
+  try {
+    callbacks[0]('rename', path.basename(cwd));
+    await eventually(() => monitor.watchers.size === 0);
+  } finally {
+    fs.renameSync(moved, cwd);
+  }
   monitor.check();
   assert.equal(callbacks.length, 2);
   assert.ok(monitor.discovery);

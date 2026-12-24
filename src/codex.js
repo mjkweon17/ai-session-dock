@@ -133,7 +133,7 @@ async function listThreads(request, folders) {
     const updatedAt = Number.isFinite(seconds) && seconds > 0 && seconds <= 8.64e12 ? seconds * 1000 : 0;
     if (results.get(thread.id)?.updatedAt >= updatedAt) return;
     const row = { provider: 'codex', id: thread.id, title: displayTitle(thread), cwd, updatedAt };
-    if (typeof thread.path === 'string' && path.isAbsolute(thread.path)) row.activityPath = thread.path;
+    if (typeof thread.path === 'string' && path.isAbsolute(thread.path)) row.activityPath = path.normalize(thread.path);
     results.set(thread.id, row);
   }
   const cursors = new Set();

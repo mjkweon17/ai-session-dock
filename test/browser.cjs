@@ -197,7 +197,7 @@ async function run(browser) {
   await p.locator('nav button[data-provider="claude"]').click();
   assert.equal(await p.locator('.row.codex').count(),0);
   await p.locator('nav button[data-provider="all"]').click();
-  await p.keyboard.press('Control+f');
+  await p.keyboard.press('ControlOrMeta+f');
   await p.keyboard.type('proj-245');
   assert.equal(await p.locator('.row').count(),1);
   assert.equal(await p.locator('.row').getAttribute('data-tab'),'active');
@@ -209,7 +209,7 @@ async function run(browser) {
   assert.deepEqual(await last(), {action:'rename',key:'key2'});
   await p.locator('.open').click();
   assert.deepEqual(await last(), {action:'open',key:'key2'});
-  await p.locator('.open').click({modifiers:['Control']});
+  await p.locator('.open').click({modifiers:['ControlOrMeta']});
   assert.deepEqual(await last(), {action:'beside',key:'key2'});
   await p.locator('#search').fill('last-952');
   assert.equal(await p.locator('.row').count(),1);
@@ -646,7 +646,7 @@ async function checkSessionUX(p,{state,stateCounts,counts,visibleKeys,last}) {
   await p.keyboard.press('ArrowDown');
   await p.keyboard.press('ArrowDown');
   await p.keyboard.press('Enter');
-  await p.keyboard.press('Control+Enter');
+  await p.keyboard.press('ControlOrMeta+Enter');
   assert.deepEqual(await p.evaluate(n=>messages.slice(n),start),[
     {action:'open',key:'key1'},{action:'open',key:'key2'},{action:'beside',key:'key2'}
   ]);

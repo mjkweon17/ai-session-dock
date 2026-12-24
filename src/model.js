@@ -26,18 +26,25 @@ function titleProblem(text) {
   if (text.trim().length > 200) return t('hostTitleTooLong');
 }
 
-function folderKey(folder, paths = path) {
+function resolveFolder(folder, paths = path) {
   const resolved = paths.resolve(folder);
-  return paths === path.win32 ? paths.toNamespacedPath(resolved).toLowerCase() : resolved;
+  if (paths !== path.win32) return resolved;
+  // win32.resolve drops the root separator on extended drive and UNC roots.
+  const plain = resolved.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:)/i, '');
+  if (plain === resolved) return resolved;
+  return /^[a-z]:$/i.test(plain) ? plain + '\\' : paths.resolve(plain);
 }
 
-// Codex can store the same Windows cwd with either drive case or a long-path prefix.
-// Keep thread/list scoped even when the database compares strings literally.
+function folderKey(folder, paths = path) {
+  const resolved = resolveFolder(folder, paths);
+  return paths === path.win32 ? resolved.toLowerCase() : resolved;
+}
+
+// Codex stores the cwd literally, including drive case and extended prefixes.
 function folderVariants(folder, paths = path) {
-  const resolved = paths.resolve(folder);
-  if (paths !== path.win32) return [resolved];
-  const plain = resolved.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:)/i, '');
-  const forms = new Set([resolved, plain]);
+  const plain = resolveFolder(folder, paths);
+  if (paths !== path.win32) return [plain];
+  const forms = new Set([plain]);
   if (/^[a-z]:/i.test(plain)) {
     forms.add(plain[0].toUpperCase() + plain.slice(1));
     forms.add(plain[0].toLowerCase() + plain.slice(1));
@@ -51,7 +58,7 @@ function sessionMap(source, rows, roots, all) {
   const folders = new Set(roots.map(dir => folderKey(dir)));
   for (const row of rows) {
     if (row.provider !== source || typeof row.id !== 'string' || !uuid.test(row.id)) continue;
-    const cwd = row.cwd && path.isAbsolute(row.cwd) ? path.resolve(row.cwd) : '';
+    const cwd = row.cwd && path.isAbsolute(row.cwd) ? resolveFolder(row.cwd) : '';
     if (!all && (!cwd || !folders.has(folderKey(cwd)))) continue;
     const key = source + ':' + row.id;
     const title = row.title?.trim() || '';

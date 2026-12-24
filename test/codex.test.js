@@ -15,9 +15,9 @@ const { SessionList } = require('../src/controller');
 
 function sandbox(t) {
   const cwd = fs.mkdtempSync(path.join(__dirname, '.codex-test-'));
-  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: '/usr/bin:/bin' };
+  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: process.platform === 'win32' ? path.dirname(process.execPath) : '/usr/bin:/bin' };
   fs.mkdirSync(env.CODEX_HOME);
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
   return { cwd, env };
 }
 
@@ -52,7 +52,7 @@ function server(mode) {
         if (mode === 'first' && !params.useStateDbOnly) {
           if (params.cursor || params.limit !== 20 || params.archived !== false
               || params.cwd?.[0] !== cwd || params.sortKey !== 'updated_at') process.exit(4);
-          const fresh = { ...row, id: uuid(6), name: null, preview: '첫 질문', path: cwd + '/file' };
+          const fresh = { ...row, id: uuid(6), name: null, preview: '첫 질문', path: cwd.replaceAll('\\', '/') + '/./file' };
           return reply({ data: [fresh, { ...row, name: null, preview: '오래된 제목', updatedAt: 45 },
             { ...fresh, id: uuid(7), preview: '' }, { ...fresh, id: uuid(8), cwd: cwd + '-other' },
             { ...fresh, id: uuid(9), parentThreadId: uuid(1) }], nextCursor: 'ignore' });
@@ -61,7 +61,8 @@ function server(mode) {
           return console.log(JSON.stringify({ id, error: { message: 'unsupported' } }));
         }
         if (mode === 'stall') {
-          require('node:fs').writeFileSync('ready', String(process.pid));
+          require('node:fs').writeFileSync('ready.tmp', String(process.pid));
+          require('node:fs').renameSync('ready.tmp', 'ready');
           return;
         }
         if (mode === 'error') {
@@ -98,7 +99,7 @@ function fixture(t, mode = 'normal') {
 test('lists all cursors, deduplicates and filters to selected roots and interactive sources', async t => {
   const { cwd, provider, session } = fixture(t);
   assert.deepEqual(await provider.list({ roots: [] }), []);
-  const [first, second, ...other] = await provider.list({ roots: [cwd + '/'] });
+  const [first, second, ...other] = await provider.list({ roots: [cwd + path.sep] });
   assert.deepEqual(first, session);
   assert.equal(second.title.length, 80);
   assert.match(second.title, /^하나 둘 a+…$/);
@@ -119,7 +120,7 @@ test('one invalid entry cannot hide valid Codex sessions or split an emoji in a 
 test('rejects stale, wrong-project, and unconfirmed renames', async t => {
   const { provider, session } = fixture(t, 'stale');
   await assert.rejects(provider.rename({ ...session, title: 'earlier' }, 'new'), /새로 고친/);
-  await assert.rejects(provider.rename({ ...session, cwd: '/' }, 'new'), /새로 고친/);
+  await assert.rejects(provider.rename({ ...session, cwd: path.parse(session.cwd).root }, 'new'), /새로 고친/);
   await assert.rejects(provider.rename(session, '  '), /한 줄/);
   const other = fixture(t, 'ignore');
   await assert.rejects(other.provider.rename(other.session, 'new'), /저장된 이름/);
@@ -131,7 +132,7 @@ test('recent rollouts only supplement missing interactive sessions and never rep
   assert.equal(rows.length, 3);
   assert.deepEqual(rows[0], session);
   assert.equal(rows[2].title, '첫 질문');
-  assert.equal(rows[2].activityPath, cwd + '/file');
+  assert.equal(rows[2].activityPath, path.join(cwd, 'file'));
   const fallback = fixture(t, 'no-repair');
   assert.equal((await fallback.provider.list({ roots: [fallback.cwd] })).length, 2);
 });

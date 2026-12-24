@@ -9,12 +9,12 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { createCodexMcp } = require('../src/codex-mcp');
 
 function fixture(t, { binary = process.execPath, mode, timeoutMs } = {}) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-session-dock-codex-mcp-'));
-  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: '/usr/bin:/bin' };
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-session-dock-codex-mcp-')));
+  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: process.platform === 'win32' ? path.dirname(process.execPath) : '/usr/bin:/bin' };
   fs.mkdirSync(env.CODEX_HOME);
   fs.writeFileSync(path.join(cwd, 'app-server'), '(' + fakeAppServer.toString() + ')(' + JSON.stringify(mode) + ');');
   const reader = createCodexMcp({ binary, env, timeoutMs });
-  t.after(()=>{ reader.dispose(); fs.rmSync(cwd,{ recursive:true,force:true }); });
+  t.after(()=>{ reader.dispose(); fs.rmSync(cwd,{ recursive:true,force:true,maxRetries:3 }); });
   return { cwd, reader, env };
 }
 
@@ -50,7 +50,10 @@ function fakeAppServer(mode) {
     fs.appendFileSync('requests',JSON.stringify(params)+'\n');
     if (!Object.hasOwn(rows,name) || params.detail!=='toolsAndAuthOnly' || name==='disabled') process.exit(3);
     if (mode==='stall' || (mode==='partial' && name==='offline')) {
-      fs.writeFileSync('pid',String(process.pid));
+      if (!fs.existsSync('pid')) {
+        fs.writeFileSync('pid.tmp', String(process.pid));
+        fs.renameSync('pid.tmp', 'pid');
+      }
       return;
     }
     if (mode==='errors' || name==='rpcError') return fail();
@@ -90,7 +93,7 @@ test('Codex MCP distinguishes verified no configuration from inspect failures wi
 });
 
 test('Codex partial deadline keeps successful responses and closes the app server',async t=>{
-  const {reader,cwd}=fixture(t,{mode:'partial',timeoutMs:800});
+  const {reader,cwd}=fixture(t,{mode:'partial',timeoutMs:2000});
   const results=await reader.read(cwd);
   assert.equal(results.find(row=>row.name==='offline').state,'unknown');
   assert.equal(results.find(row=>row.name==='ready').state,'connected');

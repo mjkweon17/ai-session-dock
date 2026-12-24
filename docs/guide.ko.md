@@ -107,10 +107,14 @@
 
 ## 자동 검사
 
-`main` 브랜치에 변경을 올리거나 `main`을 대상으로 풀 리퀘스트를 만들거나 갱신하면 [GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml)가 실행됩니다. Actions 탭에서 직접 실행할 수도 있습니다. 두 작업 모두 Ubuntu와 Node.js 24를 사용합니다.
+[GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml)에서 Windows Server 2025(x64), macOS 15(Apple Silicon), Ubuntu 24.04(x64)마다 두 가지 검사를 실행합니다. `main`에 변경을 올리거나 풀 리퀘스트를 열면 VS Code 안정 버전으로 검사합니다. 최소 지원 버전은 **Run workflow**에서 `1.100.0`을 선택해 확인할 수 있습니다.
 
-- **Tests and VSIX**는 Node 테스트와 Python 3.12 기반 패키지 검사를 실행하고 VSIX를 만듭니다. 설치 파일을 배포하지 않습니다. 로컬에 설치한 Codex나 Claude 구성 요소가 필요한 선택 검사는 GitHub 실행 환경에서 건너뜁니다.
-- **Webview (Chromium)**는 가상의 세션, 사용량, MCP 결과로 한국어와 영어 화면을 확인합니다. 도구 계정이나 인증 정보는 필요하지 않습니다.
+- **Tests and VSIX**는 Node.js 24 테스트와 Python 3.12 패키지 검사를 실행하고 VSIX를 만듭니다. 로컬 Codex나 Claude 구성 요소가 필요한 검사는 건너뜁니다.
+- **VS Code and Chromium**은 같은 커밋에서 만든 VSIX를 데스크톱 VS Code의 임시 프로필에 설치합니다. 한글과 공백이 있는 작업 폴더에서 사이드바 열기, 새로고침, 개인정보 보호 모드 전환을 확인합니다. 별도로 Chromium에서 가상의 세션, 사용량, MCP 결과를 이용해 한국어와 영어 화면을 검사합니다.
+
+자동 검사에서는 확장을 배포하지 않습니다. 실제 계정으로 대화하거나 사용량을 조회하고 개인 MCP 서버에 연결하는 동작도 제외합니다. 1.12.2에서는 1.12.1에 있던 macOS의 세션 폴더 감시 문제와 Windows의 경로 비교 문제를 수정했습니다.
+
+로컬에서 설치 검사를 재현하려면 먼저 VSIX를 빌드하세요. 저장소 루트에서 `npm install --no-save --package-lock=false --ignore-scripts @vscode/test-electron@4.0.0`을 실행한 뒤 `node test/vscode.cjs`를 실행하세요. 화면이 없는 Linux 환경에서는 `xvfb-run -a node test/vscode.cjs`를 사용하세요.
 
 ## 테스트와 소개 화면 재생성
 

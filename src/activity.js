@@ -228,8 +228,13 @@ class ActivityMonitor {
         };
         const watcher = this.watchDir(dir, { persistent: false }, (type, name) => {
           if (!name || this.watchers.get(dir) !== watcher) return;
-          // On Linux a removed directory emits its own basename and leaves an inert watcher.
-          if (type === 'rename' && String(name) === path.basename(dir)) return drop();
+          if (type === 'rename' && String(name) === path.basename(dir)) {
+            // macOS can replay the directory's creation just after watch() starts.
+            // Linux reports the same event when removing the watched inode.
+            if (process.platform !== 'darwin') return drop();
+            void stat(dir).then(info => { if (!info.isDirectory()) drop(); }, drop);
+            return;
+          }
           this.changed(path.join(dir, String(name)), type);
         });
         this.watchers.set(dir, watcher);

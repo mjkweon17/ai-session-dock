@@ -3,7 +3,7 @@
   "publisher": "mjkweon17",
   "displayName": "AI Session Dock",
   "description": "%description%",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "icon": "media/icon.png",
   "galleryBanner": { "color": "#1E1B4B", "theme": "dark" },
   "private": true,

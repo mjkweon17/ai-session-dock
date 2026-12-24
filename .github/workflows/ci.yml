@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      vscode_version:
+        description: VS Code version for installation tests
+        type: choice
+        default: stable
+        options: [stable, '1.100.0']
 
 permissions:
   contents: read
@@ -16,8 +22,12 @@ concurrency:
 
 jobs:
   test:
-    name: Tests and VSIX
-    runs-on: ubuntu-24.04
+    name: Tests and VSIX (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,13 +43,17 @@ jobs:
       - name: Test sessions, providers and sidebar
         run: npm test
       - name: Test package contents and privacy checks
-        run: python3 -B test/package_test.py
+        run: python -B test/package_test.py
       - name: Build and inspect the VSIX
-        run: npm run package
+        run: python scripts/package.py
 
   webview:
-    name: Webview (Chromium)
-    runs-on: ubuntu-24.04
+    name: VS Code and Chromium (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,10 +63,31 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Install Chromium and Korean fonts
+      - name: Install test tools
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.59.1 @vscode/test-electron@4.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the VSIX from this checkout
+        run: python scripts/package.py
+      - name: Install and activate the VSIX in VS Code
+        env:
+          VSCODE_TEST_VERSION: ${{ inputs.vscode_version || 'stable' }}
+        shell: bash
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.59.1
-          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node test/vscode.cjs
+          else
+            node test/vscode.cjs
+          fi
+      - name: Install Chromium
+        if: ${{ !cancelled() }}
+        run: npx --no-install playwright install --only-shell chromium
+      - name: Install Linux browser libraries and Korean fonts
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          npx --no-install playwright install-deps chromium
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Test English and Korean webviews with synthetic sessions
+        if: ${{ !cancelled() }}
         run: node test/browser.cjs

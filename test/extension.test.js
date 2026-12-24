@@ -78,7 +78,7 @@ test('AI Session Dock registers its sidebar, setup check and session commands', 
   const load = Module._load;
   const id = '01000000-0000-0000-0000-000000000012';
   const fakeProvider = provider => () => ({
-    list: async()=>[{id,provider,cwd:'/demo',title:'제목'}], dispose(){}
+    list: async()=>[{id,provider,cwd:path.join(root, 'demo'),title:'제목'}], dispose(){}
   });
   const fakeUsage = () => ({
     read: async()=>({email:'demo@example.net',windows:[{minutes:10080,usedPercent:30,resetsAt:null}]}),
@@ -150,15 +150,16 @@ test('AI Session Dock registers its sidebar, setup check and session commands', 
   await receive({action:'mcpRefresh'});
   assert.equal(checks.length,0);
   vscode.workspace.isTrusted=true;
-  await receive({action:'mcpView',expanded:true,cwd:'/untrusted'});
+  const untrusted = path.join(root, 'untrusted');
+  await receive({action:'mcpView',expanded:true,cwd:untrusted});
   assert.equal(checks.length,0);
   assert.equal(prompts.at(-1).options.modal,true);
-  assert.ok(!prompts.at(-1).options.detail.includes('/untrusted'));
+  assert.ok(!prompts.at(-1).options.detail.includes(untrusted));
   assert.equal(messages.at(-1).expanded,false);
   allow = true;
-  await receive({action:'mcpView',expanded:true,cwd:'/untrusted'});
+  await receive({action:'mcpView',expanded:true,cwd:untrusted});
   assert.equal(checks.length,2);
-  assert.ok(!checks.includes('/untrusted'));
+  assert.ok(!checks.includes(untrusted));
   assert.deepEqual(messages.at(-1).values.codex.servers,[]);
   await receive({action:'mcpView',expanded:false});
   await receive({action:'ready'});

@@ -1,6 +1,6 @@
 # AI Session Dock privacy notice
 
-[한국어](PRIVACY.ko.md) · Version 1.12.1 · Updated December 24, 2026
+[한국어](PRIVACY.ko.md) · Version 1.12.2 · Updated December 24, 2026
 
 AI Session Dock is a VS Code extension for finding and reopening local Codex and Claude Code conversations. It runs on the machine hosting the workspace extension, which can be a WSL distribution or a remote development machine. The project operates no account service, telemetry endpoint or conversation database. The extension uses installed software that can communicate with third parties.
 

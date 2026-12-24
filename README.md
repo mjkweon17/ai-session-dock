@@ -14,7 +14,7 @@ Choose **Open Tabs** to narrow seven sessions to four. Add **Unread** to see the
 
 ## Quick start
 
-Install the prebuilt VSIX from GitHub Releases. AI Session Dock is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. Tested on WSL (Linux x64). Windows and macOS path discovery has only been tested in simulations.
+Install the prebuilt VSIX from GitHub Releases. AI Session Dock is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. We verified VSIX installation and activation on Windows x64, macOS on Apple silicon and Ubuntu x64. We also tested local integrations in WSL (Linux x64). [See what the tests cover](docs/guide.md#automated-checks).
 
 To avoid automatic account and usage checks, set `aiSessionDock.usageMode` to `manual` or `off` **before opening the sidebar**. The default `auto` can contact providers while the sidebar is visible, even with usage collapsed. MCP checks ask first and can start configured servers. [Review data and network access](PRIVACY.md).
 

@@ -94,10 +94,14 @@ Run **AI Session Dock: Reset Local Session Dock Data…** to clear favorites, re
 
 ## Automated checks
 
-[GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml) runs on pushes and pull requests to `main`. You can also start a run from the Actions tab. Two jobs run on Ubuntu with Node.js 24.
+[GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml) runs two jobs on each of Windows Server 2025 (x64), macOS 15 (Apple silicon) and Ubuntu 24.04 (x64). Pushes and pull requests to `main` use stable VS Code. To check the minimum supported version, select `1.100.0` under **Run workflow**.
 
-- **Tests and VSIX** runs the Node tests, checks the package with Python 3.12 and builds the VSIX without publishing it. Optional tests that need locally installed Codex or Claude components skip on the hosted runner.
-- **Webview (Chromium)** tests the English and Korean interface with synthetic sessions, account limits and MCP results. It needs no provider credentials.
+- **Tests and VSIX** runs the Node.js 24 tests, checks package contents with Python 3.12 and builds the VSIX. It skips tests that require local Codex or Claude components.
+- **VS Code and Chromium** installs the VSIX built from the same commit in a temporary desktop VS Code profile. It opens the sidebar in a folder with spaces and Korean characters, refreshes the list and toggles privacy mode. A separate Chromium test exercises the English and Korean interfaces with fictional sessions, usage and MCP results.
+
+CI does not publish the extension or test signed-in conversations, live usage or personal MCP servers. Version 1.12.2 includes fixes for session folder monitoring on macOS and Windows path matching that are missing from the 1.12.1 release.
+
+To repeat the installation check locally, build the VSIX, run `npm install --no-save --package-lock=false --ignore-scripts @vscode/test-electron@4.0.0` and run `node test/vscode.cjs` from the project root. On headless Linux use `xvfb-run -a node test/vscode.cjs`.
 
 ## Testing and regenerating the examples
 

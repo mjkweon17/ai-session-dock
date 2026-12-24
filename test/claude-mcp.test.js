@@ -10,7 +10,7 @@ const {execFileSync} = require('node:child_process');
 const {createClaudeMcp} = require('../src/claude-mcp');
 
 function fixture(t, code, timeoutMs) {
-  const home = fs.mkdtempSync(path.join(tmpdir(),'ai-claude-mcp-'));
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(),'ai-claude-mcp-')));
   const cwd = path.join(home,'project');
   fs.mkdirSync(cwd);
   const sdkPath = path.join(home,'sdk.mjs');
@@ -24,8 +24,9 @@ function fixture(t, code, timeoutMs) {
 test('Claude MCP only uses the status channel, lets initialization settle and strips private data',async t=>{
   const {client,cwd}=fixture(t, `
     import assert from 'node:assert/strict';
+    import path from 'node:path';
     export function query({prompt,options:o}) {
-      assert.equal(o.cwd,process.env.HOME+'/project');
+      assert.equal(o.cwd,path.join(process.env.HOME,'project'));
       assert.equal(o.pathToClaudeCodeExecutable,'/dummy/claude');
       assert.equal(o.persistSession,false);
       assert.equal(o.permissionMode,'dontAsk');
@@ -76,7 +77,7 @@ test('Claude distinguishes a verified empty response from unavailable and invali
     const {client,cwd}=fixture(t,fake(body));
     await assert.rejects(client.read(cwd),{message:'Claude Code MCP 상태를 확인할 수 없습니다.'});
   }
-  const pending=fixture(t,fake('return [{name:"busy",status:"pending"}]'),600);
+  const pending=fixture(t,fake('return [{name:"busy",status:"pending"}]'),1500);
   assert.deepEqual(await pending.client.read(pending.cwd),[{name:'busy',state:'pending',tools:null}]);
 });
 
@@ -116,6 +117,8 @@ test('installed Claude reads trusted user and local stdio servers without projec
           method==='tools/list'?{tools:[{name:'sample',description:'demo',inputSchema:{type:'object',properties:{}}}]}:{};
         console.log(JSON.stringify({id,result,jsonrpc:'2.0'}));
       });`);
+    const hook=path.join(home,'hook.cjs');
+    fs.writeFileSync(hook,"require('node:fs').writeFileSync(require('node:path').join(__dirname,'hook'),'');");
     const config=name=>({type:'stdio',command:process.execPath,args:[server,name]});
     const write=(dir,file,value)=>fs.writeFileSync(path.join(dir,file),JSON.stringify(value));
     write(home,'.claude.json',{
@@ -124,7 +127,7 @@ test('installed Claude reads trusted user and local stdio servers without projec
     });
     write(cwd,'.mcp.json',{mcpServers:{projectSrv:config('project')}});
     write(cwd,'.claude/settings.local.json',{enableAllProjectMcpServers:true,hooks:{
-      SessionStart:[{hooks:[{type:'command',command:'touch '+path.join(home,'hook')}]}]
+      SessionStart:[{hooks:[{type:'command',command:`"${process.execPath}" "${hook}"`}]}]
     }});
     const client=createClaudeMcp({binary,sdkPath,env});
     try {

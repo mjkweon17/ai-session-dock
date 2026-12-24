@@ -154,7 +154,7 @@ test('real cached Claude SDK lists and renames isolated synthetic transcripts wi
   });
 
 test('a hung SDK releases queued metadata requests and the next list starts a fresh worker', { timeout: 5000 }, async t => {
-  const { home, client } = fixture(t, undefined, 600);
+  const { home, client } = fixture(t, undefined, 1500);
   const injected = '0.3.111';
   writeModule(home, injected, `
     export function listSessions(){ return new Promise(() => {}); }
@@ -188,11 +188,11 @@ test('one malformed SDK row does not hide valid sessions and a preview can fall 
   assert.deepEqual(rows.map(item=>item.title), ['valid title', 'Claude Code']);
 });
 
-test('queued lists each receive a full SDK timeout after the previous response', {timeout:5000}, async t=>{
-  const {home, client} = fixture(t, undefined, 1100);
+test('queued lists each receive a full SDK timeout after the previous response', {timeout:7500}, async t=>{
+  const {home, client} = fixture(t, undefined, 2400);
   writeModule(home, '0.3.111', `
     export async function listSessions(){
-      await new Promise(resolve=>setTimeout(resolve,640));
+      await new Promise(resolve=>setTimeout(resolve,1350));
       return [];
     }
     export function getSessionInfo(){}

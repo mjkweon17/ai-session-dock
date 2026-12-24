@@ -2,11 +2,15 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { pathToFileURL } = require('node:url');
 const { pinKey, readPins, sessionMap, titleProblem, visibleRows } = require('../src/model');
 const { SessionList } = require('../src/controller');
 const { createLauncher } = require('../src/open');
 
-const roots = ['/fake/project', '/fake/second'];
+const workspace = path.join(tmpdir(), 'session dock 예시');
+const roots = ['project', 'second'].map(name => path.join(workspace, name));
 const id = '01889000-0000-7000-8000-000000000001';
 const otherId = '01889000-0000-7000-8000-000000000002';
 const codex = { provider: 'codex', id, cwd: roots[0], title: '첫 대화', updatedAt: 30 };
@@ -41,7 +45,7 @@ function host(options = {}) {
 }
 
 test('Claude transcript fallback keeps paths private and rejects rename before the prompt', async () => {
-  const row = { ...claude, activityPath: '/private/session.jsonl', readOnly: true };
+  const row = { ...claude, activityPath: path.join(workspace, 'private', 'session.jsonl'), readOnly: true };
   const { list, latest, warnings, prompts, opened } = host({ providers: { claude: { list: async () => [row] } } });
   await list.handle({ action: 'ready' });
   assert.equal(latest().items[0].readOnly, true);
@@ -72,7 +76,7 @@ test('scopes to exact workspace roots and keeps only the latest valid row per pr
   const rows = [
     { ...codex, title: 'old', updatedAt: 1 }, codex, { ...codex, title: 'older', updatedAt: 2 },
     { ...codex, id: '../path' }, { ...codex, id: [id], updatedAt: 50 }, { ...claude, id: otherId },
-    { ...codex, id: otherId, cwd: roots[0] + '/subdir', title: '  A  B  ', updatedAt: NaN }
+    { ...codex, id: otherId, cwd: path.join(roots[0], 'subdir'), title: '  A  B  ', updatedAt: NaN }
   ];
   const scoped = sessionMap('codex', rows, roots, false);
   assert.deepEqual([...scoped.values()], [{ ...codex, key: codexKey }]);
@@ -138,7 +142,7 @@ test('rejects unknown keys, scopes and actions, and trusts only the host record 
 test('ignores superseded results and errors, including an earlier request completing last', async () => {
   const { list, messages, latest } = host();
   const oldRows = Promise.withResolvers(), oldError = Promise.withResolvers();
-  list.providers.codex.list = ({ all }) => all ? [{ ...codex, cwd: '/outside' }] : oldRows.promise;
+  list.providers.codex.list = ({ all }) => all ? [{ ...codex, cwd: path.join(workspace, 'outside') }] : oldRows.promise;
   list.providers.claude.list = ({ all }) => all ? [claude] : oldError.promise;
   const old = list.refresh();
   await list.handle({ action: 'scope', scope: 'all' });
@@ -254,7 +258,7 @@ function vscodeStub() {
   const window = { tabGroups: { all: [] } };
   const Uri = {
     from: ({ scheme, authority, path }) => new URL(scheme + '://' + authority + path),
-    file: path => new URL('file://' + path)
+    file: pathToFileURL
   };
   const commands = { executeCommand: async (...args) => calls.push(args) };
   const launcher = createLauncher({ window, commands, Uri, ViewColumn: { Active: -1, Beside: -2 } });
@@ -300,7 +304,7 @@ test('Claude resumes an existing session by ID and prompts before opening an unr
   window.showInformationMessage = (_, action) => action;
   await launcher.open(claude, roots[0]);
   assert.equal(calls.length, 3);
-  assert.deepEqual(calls[2], ['vscode.openFolder', new URL('file://' + claude.cwd), { forceNewWindow: true }]);
+  assert.deepEqual(calls[2], ['vscode.openFolder', pathToFileURL(claude.cwd), { forceNewWindow: true }]);
 });
 
 test('refreshes a changed workspace after a title prompt closes', async () => {

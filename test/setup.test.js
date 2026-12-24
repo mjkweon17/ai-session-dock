@@ -98,3 +98,19 @@ test('Codex MCP reads only currently configured extra environment names for each
   settings['aiSessionDock.codexMcpEnv'] = [];
   assert.deepEqual(codex.getMcpEnv(), []);
 });
+
+test('Windows drive and share roots stay absolute when the long-path prefix is present', () => {
+  const win = path.win32;
+  for (const root of ['C:\\', '\\\\host\\share\\']) {
+    const encoded = win.toNamespacedPath(root);
+    const key = folderKey(root, win);
+    for (const input of [root, encoded, win.resolve(encoded)]) {
+      assert.equal(folderKey(input, win), key);
+      const variants = folderVariants(input, win);
+      assert.ok(variants.includes(root));
+      assert.ok(variants.includes(encoded));
+      assert.ok(variants.every(dir => win.isAbsolute(dir) && folderKey(dir, win) === key));
+      assert.ok(!variants.includes('C:'));
+    }
+  }
+});
