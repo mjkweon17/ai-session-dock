@@ -1,6 +1,6 @@
 # ![AI Session Dock — Codex and Claude Code in one sidebar](docs/banner-en.png)
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md)
+[Download VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest) · [한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md)
 
 **Which tab needs you next?** AI Session Dock brings local Codex and Claude Code conversations into one VS Code sidebar. See which sessions need your input, find unread replies and jump back into the original editor tab.
 
@@ -14,22 +14,17 @@ Choose **Open Tabs** to narrow seven sessions to four. Add **Unread** to see the
 
 ## Quick start
 
-**Source preview.** This extension is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. Tested on WSL (Linux x64). Windows and macOS path discovery has only been tested in simulations.
+Install the prebuilt VSIX from GitHub Releases. AI Session Dock is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. Tested on WSL (Linux x64). Windows and macOS path discovery has only been tested in simulations.
 
 To avoid automatic account and usage checks, set `aiSessionDock.usageMode` to `manual` or `off` **before opening the sidebar**. The default `auto` can contact providers while the sidebar is visible, even with usage collapsed. MCP checks ask first and can start configured servers. [Review data and network access](PRIVACY.md).
 
 1. **Choose your environment.** Open the window where you work. A WSL window reads the history inside that distribution. Install the Codex or Claude Code extension there and sign in to the tool you use. Either tool works on its own. AI Session Dock does not require GitHub Copilot.
-2. **Build the extension.** From the root of a [source checkout](https://github.com/mjkweon17/ai-session-dock), use Node.js 24, npm and Python 3.10 or newer. No npm dependencies are needed for these commands.
-
-   ```sh
-   npm test
-   npm run package
-   ```
-
-   If Windows uses the Python launcher, run `py -3 scripts/package.py` in place of the second command.
-3. **Install the VSIX.** In the same window, press `F1`, run **Extensions: Install from VSIX...** and select the generated `.vsix`. Look for <img src="media/icon.png" width="18" alt=""> **AI Session Dock** in Extensions.
+2. **Download the installer.** Under **Assets** on the [latest GitHub release](https://github.com/mjkweon17/ai-session-dock/releases/latest), select the file ending in `.vsix`. The source archives are for developers.
+3. **Install the VSIX.** In the target VS Code window, press `F1`, run **Extensions: Install from VSIX...** and select the downloaded file. Look for <img src="media/icon.png" width="18" alt=""> **AI Session Dock** in Extensions.
 4. **Check the setup.** Run **AI Session Dock: Check Setup**. It detects local extensions, executables and SDK files without checking your login. After changing a path or provider, run **Developer: Reload Window**.
 5. **Open the sidebar.** Run **AI Session Dock: Show Sessions**. Click a title to resume, or choose **New Session** to start a conversation.
+
+To build from source, use Node.js 24, npm and Python 3.10 or newer. Run `npm test` and then `npm run package` in the root of a [source checkout](https://github.com/mjkweon17/ai-session-dock). If Windows uses the Python launcher, run `py -3 scripts/package.py` in place of the second command.
 
 ## Work across conversations
 
