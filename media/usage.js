@@ -6,12 +6,19 @@ function setupUsage(api, onExpand) {
   const toggle = $('#usage-toggle'), clock = $('#usage-clock'), refresh = $('#usage-refresh');
   const updated = $('#usage-updated'), summary = $('#usage-summary'), accounts = $('#usage-accounts');
   const names = { codex: 'Codex', claude: 'Claude Code' };
-  const reasons = { login: '로그인 필요', unsupported: '이 계정의 한도 정보가 제공되지 않습니다.', unavailable: '한도 조회 불가' };
-  const formatter = new Intl.DateTimeFormat('ko-KR', {
-    timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short',
-    hourCycle: 'h23', hour: '2-digit', minute: '2-digit'
+  const reasons = { login: t('usageLogin'), unsupported: t('usageUnsupported'), unavailable: t('usageUnavailable') };
+  const formatter = new Intl.DateTimeFormat(locale, {
+    year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short',
+    hourCycle: 'h23', hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset'
   });
+  const zone = formatter.resolvedOptions().timeZone;
+  const zoneLabel = zone === 'Asia/Seoul' ? 'KST' : t('usageLocal');
+  clock.title = t('usageSwitchClock', { zone });
+  const units = unitDisplay => Object.fromEntries(['day', 'hour', 'minute'].map(unit =>
+    [unit, new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay }).format]));
+  const shortUnits = units('narrow'), fullUnits = units('long');
   let expanded, relative, data;
+  let hiddenVersion = -1;
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -20,11 +27,11 @@ function setupUsage(api, onExpand) {
     return node;
   }
 
-  function period(minutes) {
-    if (minutes === 10080) return '주간';
-    if (minutes === 1440) return '일간';
-    if (minutes % 1440 === 0) return minutes / 1440 + '일';
-    return minutes % 60 === 0 ? minutes / 60 + '시간' : minutes + '분';
+  function period(minutes, format = shortUnits) {
+    if (minutes === 10080) return t('usageWeekly');
+    if (minutes === 1440) return t('usageDaily');
+    if (minutes % 1440 === 0) return format.day(minutes / 1440);
+    return minutes % 60 === 0 ? format.hour(minutes / 60) : format.minute(minutes);
   }
 
   function percent(row, now) {
@@ -34,24 +41,24 @@ function setupUsage(api, onExpand) {
     return Math.round(row.remaining) + '%';
   }
 
-  function kst(timestamp) {
+  function localTime(timestamp) {
     const parts = Object.fromEntries(formatter.formatToParts(timestamp).map(p => [p.type, p.value]));
     return { day: parts.year + '-' + parts.month + '-' + parts.day,
-      date: parts.month + '/' + parts.day + ' (' + parts.weekday + ')',
-      time: parts.hour + ':' + parts.minute };
+      date: t('usageDate', parts),
+      time: parts.hour + ':' + parts.minute, offset: parts.timeZoneName };
   }
 
-  function resetTime(at, now, countdown) {
+  function resetTime(at, now, countdown, format = shortUnits) {
     if (!at) return '—';
-    if (at <= now) return '갱신 필요';
+    if (at <= now) return t('usageStale');
     if (!countdown) {
-      const reset = kst(at);
-      return (reset.day === kst(now).day ? '오늘' : reset.date) + ' ' + reset.time;
+      const reset = localTime(at);
+      return (reset.day === localTime(now).day ? t('usageToday') : reset.date) + ' ' + reset.time;
     }
     const minutes = Math.ceil((at - now) / 60000);
     const hours = Math.floor(minutes / 60);
-    if (hours >= 24) return Math.floor(hours / 24) + '일 ' + hours % 24 + '시간';
-    return (hours ? hours + '시간 ' : '') + minutes % 60 + '분';
+    if (hours >= 24) return format.day(Math.floor(hours / 24)) + ' ' + format.hour(hours % 24);
+    return (hours ? format.hour(hours) + ' ' : '') + format.minute(minutes % 60);
   }
 
   function logo() {
@@ -60,8 +67,19 @@ function setupUsage(api, onExpand) {
     return icon;
   }
 
-  function windowRow(row, now) {
+  function windowLabel(row, hasModels) {
+    const duration = period(row.minutes);
+    if (row.model) return t('usageModelPeriod', { period: duration, model: row.model });
+    return hasModels && row.minutes === 10080 ? t('usageWeeklyTotal') : duration;
+  }
+
+  function windowRow(row, now, hasModels) {
     const line = el('div', 'usage-window');
+    const label = windowLabel(row, hasModels);
+    if (row.model) {
+      line.classList.add('model-window');
+      line.title = t('usageModelHint', { model: row.model });
+    }
     const track = el('span', 'usage-track');
     track.setAttribute('aria-hidden', 'true');
     const value = percent(row, now);
@@ -71,51 +89,78 @@ function setupUsage(api, onExpand) {
       track.append(bar);
     }
     const reset = el('time', '', resetTime(row.reset, now, relative));
-    reset.title = row.reset ? '한국 시간 · ' + resetTime(row.reset, now, false) : '초기화 시각 미제공';
-    line.append(el('span', '', period(row.minutes)), track, el('span', 'percent', value), reset);
+    reset.title = row.reset ? resetTime(row.reset, now, false) + ' · ' + zone + ' (' + localTime(row.reset).offset + ')' : t('usageResetUnknown');
+    if (relative && row.reset > now) reset.setAttribute('aria-label', resetTime(row.reset, now, true, fullUnits));
+    const windowName = el('span', '', label);
+    if (!row.model && row.minutes !== 10080) windowName.title = period(row.minutes, fullUnits);
+    line.append(windowName, track, el('span', 'percent', value), reset);
     return line;
   }
 
-  function account(key, value, now) {
+  function forgetEmail() {
+    const values = {};
+    for (const [key, { email, ...value }] of Object.entries(data.values)) values[key] = value;
+    data = { ...data, values };
+  }
+
+  function account(key, value, now, idle) {
     const block = el('section', 'usage-account ' + key);
     const title = el('div', 'account');
     title.append(logo(), el('strong', '', names[key]));
+    if (value?.plan) title.append(el('span', 'plan', value.plan));
     if (value?.email) title.append(el('span', 'email', value.email));
-    if (value) title.title = kst(value.checkedAt).time + ' 조회 (KST)';
+    if (value) title.title = t('usageCheckedAt', { time: localTime(value.checkedAt).time, zone });
     block.append(title);
     if (value?.windows.length) {
-      for (const row of value.windows) block.append(windowRow(row, now));
+      const hasModels = value.windows.some(row => row.model);
+      for (const row of value.windows) block.append(windowRow(row, now, hasModels));
     } else {
-      block.append(el('div', 'usage-problem', value ? reasons[value.reason] || reasons.unavailable : '확인 중…'));
+      const hint = idle ? t('usageManualHint') : t('usageChecking');
+      block.append(el('div', 'usage-problem', value ? reasons[value.reason] || reasons.unavailable : hint));
     }
     return block;
   }
 
   function render() {
     if (!data) return;
-    const { values, pending } = data;
+    const hidden = !expanded || document.hidden || data.mode === 'off';
+    if (hidden && Number.isInteger(data.identityVersion)) hiddenVersion = Math.max(hiddenVersion, data.identityVersion);
+    if (hidden || data.identityVersion <= hiddenVersion) forgetEmail();
+    const { values } = data;
     const now = Date.now();
-    const keys = Object.keys(names);
+    const keys = Object.keys(names).filter(key => !data.providers || data.providers.includes(key));
+    panel.classList.toggle('single-provider', keys.length === 1);
+    if (!keys.length || data.mode === 'off') {
+      panel.hidden = true;
+      updated.textContent = '';
+      accounts.replaceChildren();
+      summary.replaceChildren();
+      return;
+    }
+    const pending = data.pending.filter(key => keys.includes(key));
+    refresh.title = keys.length === 1 ? t('usageRefreshProvider', { provider: names[keys[0]] }) : t('usageRefreshAll');
     const compact = keys.map(key => {
-      const rows = values[key]?.windows || [];
+      const rows = (values[key]?.windows || []).filter(row => !row.model);
       return rows.find(row => percent(row, now) !== '—') || rows[0];
     });
-    const shared = compact[0] && compact[0].minutes === compact[1]?.minutes;
-    const label = shared ? period(compact[0].minutes) + ' 잔여' : '잔여';
+    const shared = compact[0] && compact.every(row => row?.minutes === compact[0].minutes);
+    const label = shared ? t('usagePeriodLeft', { period: period(compact[0].minutes) }) : t('usageLeft');
     toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.querySelector('strong').textContent = expanded ? '남은 사용량' : label;
-    toggle.title = expanded ? '사용량 접기' : '사용량 펼치기';
+    toggle.querySelector('strong').textContent = expanded ? t('usageHeading') : label;
+    toggle.title = expanded ? t('usageCollapse') : t('usageExpand');
     $('#usage-details').hidden = !expanded;
     updated.hidden = refresh.hidden = !expanded;
     summary.hidden = expanded;
     refresh.disabled = pending.length > 0;
     const last = Math.max(...keys.map(key => values[key]?.checkedAt || 0));
-    updated.textContent = pending.length || !last ? '확인 중…' : '최근 조회 ' + kst(last).time;
-    clock.querySelector('span').textContent = relative ? '초기화까지' : '초기화 (KST)';
+    const idle = data.mode && !pending.length && !last;
+    updated.textContent = idle ? t('usageStale') : pending.length || !last ? t('usageChecking') : t('usageUpdated', { time: localTime(last).time });
+    clock.querySelector('span').textContent = relative ? t('usageCountdown') : t('usageResetAt', { zone: zoneLabel });
     clock.setAttribute('aria-pressed', String(relative));
     if (expanded) {
+      summary.replaceChildren();
       const scroll = $('#usage-details').scrollTop;
-      accounts.replaceChildren(...keys.map(key => account(key, values[key], now)));
+      accounts.replaceChildren(...keys.map(key => account(key, values[key], now, idle)));
       $('#usage-details').scrollTop = scroll;
     } else {
       accounts.replaceChildren();
@@ -127,7 +172,11 @@ function setupUsage(api, onExpand) {
         brief.append(logo(), el('span', 'brief-name', key === 'codex' ? 'Codex' : 'Claude'));
         if (!shared && duration) brief.append(el('span', '', duration));
         brief.append(el('b', '', value));
-        brief.title = names[key] + ' ' + duration + ' 잔여 ' + value;
+        const rows = values[key]?.windows || [];
+        const hasModels = rows.some(row => row.model);
+        brief.title = hasModels
+          ? [names[key], ...rows.map(r => t('usageBriefValue', { period: windowLabel(r, true), value: percent(r, now) }))].join('\n')
+          : t('usageBriefProvider', { provider: names[key], period: duration, value });
         brief.setAttribute('aria-label', brief.title);
         return brief;
       }));
@@ -150,14 +199,15 @@ function setupUsage(api, onExpand) {
   window.addEventListener('message', event => {
     if (event.data?.type !== 'usage') return;
     data = event.data;
-    expanded ??= data.view.expanded;
-    relative ??= data.view.relative;
+    if (data.reset || expanded === undefined) expanded = data.view.expanded;
+    if (data.reset || relative === undefined) relative = data.view.relative;
     render();
   });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) render(); });
   setInterval(() => { if (!document.hidden && data) render(); }, 30_000);
   api.postMessage({ action: 'usageReady' });
   return () => {
-    if (expanded === false) return;
+    if (data?.providers?.length === 0 || expanded === false) return;
     expanded = false;
     if (data) save();
   };

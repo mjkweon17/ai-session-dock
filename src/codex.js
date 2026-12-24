@@ -1,32 +1,36 @@
 'use strict';
 
+const { LocalizedError } = require('./i18n');
+
 const { spawn } = require('node:child_process');
+const { codexEnv } = require('./runtime');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
-const { uuid } = require('./model');
+const { uuid, folderKey, folderVariants, previewTitle } = require('./model');
 
 const { version } = require('../package.json');
 const SOURCES = ['cli', 'vscode'];
-const START_FAILED = 'Codex를 실행할 수 없습니다. WSL의 Codex CLI 경로를 확인하세요.';
-const CLOSED = 'Codex 연결이 종료되었습니다.';
-const BAD_RESPONSE = 'Codex 응답을 해석하지 못했습니다. CLI 버전을 확인하세요.';
-const TIMEOUT = 'Codex 응답 시간이 지나 작업을 중단했습니다. 목록을 새로 고쳐 주세요.';
-const STALE = 'Codex 세션 정보가 변경되었습니다. 목록을 새로 고친 뒤 다시 시도하세요.';
+const START_FAILED = 'codexStart';
+const CLOSED = 'codexClosed';
+const BAD_RESPONSE = 'codexResponse';
+const TIMEOUT = 'codexTimeout';
+const STALE = 'codexStale';
 
-function openServer(binary, cwd, env) {
+function openServer(binary, cwd, env, extraNames) {
+  if (!binary) throw new LocalizedError(START_FAILED);
   const child = spawn(binary, [
     'app-server', '--listen', 'stdio://',
     '-c', 'analytics.enabled=false',
     '-c', 'feedback.enabled=false',
     '-c', 'check_for_update_on_startup=false',
-  ], { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  ], { cwd, env: codexEnv(env, extraNames), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let nextId = 0;
   const pending = new Map();
   let failure;
   const deadline = Date.now() + 60_000;
 
   function fail(message) {
-    failure ??= new Error(message);
+    failure ??= new LocalizedError(message);
     for (const call of pending.values()) call.reject(failure);
   }
 
@@ -46,10 +50,10 @@ function openServer(binary, cwd, env) {
       return fail(BAD_RESPONSE);
     }
     if (!message || message.id == null) return;
-    if (message.method) return fail('Codex가 별도 확인을 요청하여 작업을 중단했습니다.');
+    if (message.method) return fail('codexApproval');
     const call = pending.get(message.id);
     if (!call) return;
-    if (message.error) return call.reject(new Error(call.error));
+    if (message.error) return call.reject(new LocalizedError(call.error));
     if (!Object.hasOwn(message, 'result')) return fail(BAD_RESPONSE);
     call.resolve(message.result);
   });
@@ -58,12 +62,12 @@ function openServer(binary, cwd, env) {
     child.stdin.write(JSON.stringify(message) + '\n');
   }
 
-  async function request(method, params, error = BAD_RESPONSE) {
+  async function request(method, params, error = BAD_RESPONSE, timeoutMs = 15_000) {
     if (failure) throw failure;
-    const timeout = Math.min(15_000, deadline - Date.now());
-    if (timeout <= 0) throw new Error(TIMEOUT);
+    const timeout = Math.min(timeoutMs, deadline - Date.now());
+    if (timeout <= 0) throw new LocalizedError(TIMEOUT);
     const id = ++nextId;
-    const timer = setTimeout(() => pending.get(id)?.reject(new Error(TIMEOUT)), timeout);
+    const timer = setTimeout(() => pending.get(id)?.reject(new LocalizedError(TIMEOUT)), timeout);
     try {
       return await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject, error });
@@ -102,44 +106,58 @@ function openServer(binary, cwd, env) {
 function displayTitle(thread) {
   const name = thread.name?.trim();
   if (name) return name;
-  const text = (thread.preview ?? '').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
-  const chars = Array.from(text);
-  return chars.length > 80 ? chars.slice(0, 79).join('').trimEnd() + '…' : text || 'Codex';
+  return previewTitle(thread.preview, 'Codex');
 }
 
 function isLocalThread(thread) {
   return thread && SOURCES.includes(thread.source) && !thread.ephemeral && !thread.archived
     && typeof thread.id === 'string' && uuid.test(thread.id)
-    && typeof thread.cwd === 'string' && path.isAbsolute(thread.cwd);
+    && typeof thread.cwd === 'string' && path.isAbsolute(thread.cwd)
+    && typeof (thread.name ?? '') === 'string' && typeof (thread.preview ?? '') === 'string';
 }
 
 async function listThreads(request, folders) {
   const results = new Map();
+  const allowed = folders && new Set([...folders].map(dir => folderKey(dir)));
+  const filter = {
+    sortKey: 'updated_at', archived: false, sourceKinds: SOURCES,
+    modelProviders: [], cwd: folders && [...folders].flatMap(dir => folderVariants(dir)),
+  };
+  function add(thread, recent = false) {
+    if (!isLocalThread(thread)) return;
+    if (recent && (results.has(thread.id) || thread.parentThreadId || thread.attachedToThreadId
+        || (!thread.name?.trim() && !thread.preview?.trim()))) return;
+    const cwd = path.resolve(thread.cwd);
+    if (allowed && !allowed.has(folderKey(cwd))) return;
+    const seconds = thread.updatedAt ?? thread.createdAt;
+    const updatedAt = Number.isFinite(seconds) && seconds > 0 && seconds <= 8.64e12 ? seconds * 1000 : 0;
+    if (results.get(thread.id)?.updatedAt >= updatedAt) return;
+    const row = { provider: 'codex', id: thread.id, title: displayTitle(thread), cwd, updatedAt };
+    if (typeof thread.path === 'string' && path.isAbsolute(thread.path)) row.activityPath = thread.path;
+    results.set(thread.id, row);
+  }
   const cursors = new Set();
   let cursor = null;
   do {
     const page = await request('thread/list', {
-      cursor, limit: 100, sortKey: 'updated_at', archived: false,
-      sourceKinds: SOURCES, modelProviders: [], useStateDbOnly: true,
-      cwd: folders && [...folders],
-    }, 'Codex 세션 목록을 불러오지 못했습니다.');
-    if (!Array.isArray(page?.data)) throw new Error(BAD_RESPONSE);
-    for (const thread of page.data) {
-      if (!isLocalThread(thread)) continue;
-      const cwd = path.resolve(thread.cwd);
-      if (folders && !folders.has(cwd)) continue;
-      const updatedAt = 1000 * (thread.updatedAt ?? thread.createdAt ?? 0);
-      if (results.get(thread.id)?.updatedAt >= updatedAt) continue;
-      const row = { provider: 'codex', id: thread.id, title: displayTitle(thread), cwd, updatedAt };
-      if (typeof thread.path === 'string' && path.isAbsolute(thread.path)) row.activityPath = thread.path;
-      results.set(thread.id, row);
-    }
+      ...filter, cursor, limit: 100, useStateDbOnly: true,
+    }, 'codexList');
+    if (!Array.isArray(page?.data)) throw new LocalizedError(BAD_RESPONSE);
+    for (const thread of page.data) add(thread);
     cursor = page.nextCursor;
     if (cursor != null && (typeof cursor !== 'string' || !cursor || cursors.has(cursor))) {
-      throw new Error(BAD_RESPONSE);
+      throw new LocalizedError(BAD_RESPONSE);
     }
     cursors.add(cursor);
   } while (cursor != null);
+  // A first turn can exist in a rollout before Codex indexes it. Keep history
+  // on the fast path and let Codex check just the newest page for missing IDs.
+  const recent = await request('thread/list', {
+    ...filter, cursor: null, limit: 20, useStateDbOnly: false,
+  }, BAD_RESPONSE, 1500).catch(() => null);
+  if (Array.isArray(recent?.data)) {
+    for (const thread of recent.data) add(thread, true);
+  }
   return [...results.values()];
 }
 
@@ -148,16 +166,16 @@ async function renameThread(request, session, name) {
   async function read() {
     const result = await request('thread/read', { threadId, includeTurns: false }, STALE);
     const thread = result?.thread;
-    if (!isLocalThread(thread) || thread.id !== threadId || path.resolve(thread.cwd) !== session.cwd) {
-      throw new Error(STALE);
+    if (!isLocalThread(thread) || thread.id !== threadId || folderKey(thread.cwd) !== folderKey(session.cwd)) {
+      throw new LocalizedError(STALE);
     }
     return thread;
   }
   const current = await read();
   if (current.name === name) return;
-  if (displayTitle(current) !== session.title) throw new Error(STALE);
-  await request('thread/name/set', { threadId, name }, 'Codex 채팅 이름을 저장하지 못했습니다.');
-  if ((await read()).name !== name) throw new Error('Codex에 저장된 이름이 다릅니다. 목록을 새로 고쳐 주세요.');
+  if (displayTitle(current) !== session.title) throw new LocalizedError(STALE);
+  await request('thread/name/set', { threadId, name }, 'codexRename');
+  if ((await read()).name !== name) throw new LocalizedError('codexVerify');
 }
 
 function createCodexProvider({ binary, cwd, env = process.env }) {
@@ -167,11 +185,11 @@ function createCodexProvider({ binary, cwd, env = process.env }) {
 
   function run(operation) {
     const result = queue.then(async () => {
-      if (disposed) throw new Error(CLOSED);
+      if (disposed) throw new LocalizedError(CLOSED);
       try {
         active = openServer(binary, cwd, env);
       } catch {
-        throw new Error(START_FAILED);
+        throw new LocalizedError(START_FAILED);
       }
       try {
         return await active.run(operation);
@@ -191,10 +209,10 @@ function createCodexProvider({ binary, cwd, env = process.env }) {
     },
     async rename(session, newTitle) {
       if (session?.provider !== 'codex' || !uuid.test(session.id) || typeof session.title !== 'string') {
-        throw new Error(STALE);
+        throw new LocalizedError(STALE);
       }
       const name = newTitle.trim();
-      if (!name || /\p{Cc}/u.test(name)) throw new Error('새 채팅 이름을 한 줄로 입력하세요.');
+      if (!name || /\p{Cc}/u.test(name)) throw new LocalizedError('codexTitle');
       return run(request => renameThread(request, session, name));
     },
     dispose() {
@@ -237,28 +255,29 @@ async function readQuota(request) {
 function createCodexUsage({ binary, cwd, env = process.env }) {
   let disposed = false;
   let active;
-  let reading;
 
-  async function readOnce() {
-    try {
-      if (disposed) throw new Error(CLOSED);
-      active = openServer(binary, cwd, env);
-      return await active.run(readQuota);
-    } catch {
-      return { email: null, windows: [], reason: 'unavailable' };
-    } finally {
-      active = undefined;
-    }
+  function cancel() {
+    active?.server.stop();
+    active = undefined;
   }
 
+  const unavailable = () => ({ email: null, windows: [], reason: 'unavailable' });
   return {
     read() {
-      reading ??= readOnce().finally(() => { reading = undefined; });
-      return reading;
+      if (disposed) return Promise.resolve(unavailable());
+      if (active) return active.promise;
+      let server;
+      try { server = openServer(binary, cwd, env); }
+      catch { return Promise.resolve(unavailable()); }
+      const promise = server.run(readQuota).then(result => active?.server === server ? result : unavailable(), unavailable)
+        .finally(() => { if (active?.server === server) active = undefined; });
+      active = { server, promise };
+      return promise;
     },
+    cancel,
     dispose() {
       disposed = true;
-      active?.stop();
+      cancel();
     },
   };
 }

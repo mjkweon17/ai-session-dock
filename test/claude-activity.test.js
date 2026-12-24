@@ -55,6 +55,50 @@ test('Claude tracks requests, tool execution and thinking before the final answe
   assert.deepEqual(await read(), { state: 'completed', at: done });
 });
 
+test('Claude waits only for an unresolved AskUserQuestion in the current main tool batch', async t => {
+  const { append, read } = fixture(t);
+  const ask = { type: 'tool_use', name: 'AskUserQuestion', id: 'ask1', input: { questions: [] } };
+  const result = { type: 'tool_result', tool_use_id: ask.id };
+  const question = { message: { stop_reason: 'tool_use', content: [ask] } };
+  const asked = append('assistant', question);
+  append('api-request', { querySource: 'title' });
+  append('ai-title');
+  append('user', { message: { content: [result] }, isSidechain: true });
+  append('user', { message: { content: [result] }, sessionId: randomUUID() });
+  assert.deepEqual(await read(), { state: 'waiting', at: asked });
+  const parallel = append('user', { message: { content: [{ ...result, tool_use_id: 'read1' }] } });
+  assert.deepEqual(await read(), { state: 'waiting', at: parallel });
+  const answered = append('user', { message: { content: [result] } });
+  assert.deepEqual(await read(), { state: 'running', at: answered });
+  const done = append('assistant', { message: { stop_reason: 'end_turn', content: [{ type: 'text' }] } });
+  assert.deepEqual(await read(), { state: 'completed', at: done });
+
+  append('assistant', question);
+  const cancelled = append('user', { message: { content: [{ ...result, is_error: true }] } });
+  assert.deepEqual(await read(), { state: 'idle', at: cancelled });
+  append('assistant', question);
+  const stopped = append('system', { subtype: 'interrupt' });
+  assert.deepEqual(await read(), { state: 'idle', at: stopped });
+  const stale = append('assistant', question, Date.now() - 31 * 60_000);
+  assert.deepEqual(await read(), { state: 'idle', at: stale });
+});
+
+test('Claude ignores tool names in text, sidechains and unidentifiable tool calls', async t => {
+  const { append, read } = fixture(t);
+  const fake = { type: 'tool_use', name: 'AskUserQuestion', id: 'ask1' };
+  const user = append('user', { message: { content: [fake] } });
+  append('assistant', { isSidechain: true, message: { content: [fake] } });
+  assert.deepEqual(await read(), { state: 'running', at: user });
+  for (const block of [{ ...fake, id: '' }, { ...fake, name: 'Other' },
+    { type: 'text', text: JSON.stringify(fake) }]) {
+    const at = append('assistant', { message: { content: [block] } });
+    assert.deepEqual(await read(), { state: 'running', at });
+  }
+  append('assistant', { message: { content: [fake] } });
+  const next = append('api-request', { querySource: 'main_thread' });
+  assert.deepEqual(await read(), { state: 'running', at: next });
+});
+
 test('Claude interruptions, API failures and stale activity do not mark a successful answer', async t => {
   const { append, read } = fixture(t);
   for (const content of ['[Request interrupted by user]', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]]) {

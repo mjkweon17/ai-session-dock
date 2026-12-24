@@ -1,71 +1,82 @@
-# AI Session Dock
+# ![AI Session Dock — Codex and Claude Code in one sidebar](docs/banner-en.png)
 
-**All your AI coding sessions, in one place.**
+[한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md)
 
-Find a Codex or Claude Code conversation in the VS Code sidebar and reopen it in its original editor tab. When you have several tasks running, combine **Open tabs** (열린 탭) with **Completed** (완료) to see which open sessions have a reply waiting for you.
+**Which tab needs you next?** AI Session Dock brings local Codex and Claude Code conversations into one VS Code sidebar. See which sessions need your input, find unread replies and jump back into the original editor tab.
 
-[한국어 사용법](README.ko.md) · [Data and network access](#data-and-network-access) · [Build from source](#build-from-source)
+Choose **Open Tabs** to narrow seven sessions to four. Add **Unread** to see the three with new replies.
 
-**Preview for WSL on Linux x64.** The UI is currently in Korean. Usage and MCP timestamps use Korea Standard Time. The extension is available here as source code. There is no Marketplace release yet.
+<p align="center">
+  <img src="docs/demo-en.gif" width="380" alt="Selecting Open Tabs and then Unread leaves three open conversations with new replies. Clearing the filters restores the list.">
+</p>
 
-<img src="docs/sidebar.png" width="358" alt="AI Session Dock with a favorite, one running session, one unread reply and collapsed MCP and usage panels">
+[View a still screenshot](docs/sidebar-en.png) · All examples use fictional sessions, accounts and servers.
 
-The screenshot uses fictional sessions and accounts.
+## Quick start
 
-## What you can do
+**Source preview.** This extension is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. Tested on WSL (Linux x64). Windows and macOS path discovery has only been tested in simulations.
 
-- Search titles across both tools, including older sessions. Long titles show the matching words in context.
-- Switch between the current workspace and all projects. Star a conversation to keep it at the top.
-- See open tabs, work in progress and unread replies. Hover over the list to pause reordering while status indicators continue to update.
-- Rename a session in the original tool, or open it beside the current editor.
-- Check remaining usage, reset times and MCP server status. These depend on the provider and installed versions.
+To avoid automatic account and usage checks, set `aiSessionDock.usageMode` to `manual` or `off` **before opening the sidebar**. The default `auto` can contact providers while the sidebar is visible, even with usage collapsed. MCP checks ask first and can start configured servers. [Review data and network access](PRIVACY.md).
 
-## Before you install
+1. **Choose your environment.** Open the window where you work. A WSL window reads the history inside that distribution. Install the Codex or Claude Code extension there and sign in to the tool you use. Either tool works on its own. AI Session Dock does not require GitHub Copilot.
+2. **Build the extension.** From the root of a [source checkout](https://github.com/mjkweon17/ai-session-dock), use Node.js 24, npm and Python 3.10 or newer. No npm dependencies are needed for these commands.
 
-Use a trusted WSL workspace in desktop VS Code. Install the extension for each provider you use in that environment, then sign in directly with the provider.
+   ```sh
+   npm test
+   npm run package
+   ```
 
-- **Codex** needs a compatible local Codex CLI with app-server support. The extension looks in the installed Codex extension, then `~/.local/bin`, then `PATH`.
-- **Claude Code** needs a compatible Claude Agent SDK in the VS Code server's Linux x64 SDK cache. A fresh installation of Claude Code may lack this cache. AI Session Dock does not download the SDK. Reopening a session requires its original project or a related Git worktree.
+   If Windows uses the Python launcher, run `py -3 scripts/package.py` in place of the second command.
+3. **Install the VSIX.** In the same window, press `F1`, run **Extensions: Install from VSIX...** and select the generated `.vsix`. Look for <img src="media/icon.png" width="18" alt=""> **AI Session Dock** in Extensions.
+4. **Check the setup.** Run **AI Session Dock: Check Setup**. It detects local extensions, executables and SDK files without checking your login. After changing a path or provider, run **Developer: Reload Window**.
+5. **Open the sidebar.** Run **AI Session Dock: Show Sessions**. Click a title to resume, or choose **New Session** to start a conversation.
 
-If one provider fails to load, you can still use the other. Native Windows, macOS and other architectures have not been verified. Provider updates may affect editor commands, tab matching and usage reporting.
+## Work across conversations
 
-## Build from source
-
-Use Node.js 24, npm and Python 3.10 or newer in WSL. The core tests and package script need no npm dependencies.
-
-```sh
-git clone https://github.com/mjkweon17/ai-session-dock.git
-cd ai-session-dock
-npm test
-npm run package
-```
-
-In the WSL window, run **Extensions: Install from VSIX...** and select the generated `.vsix`. Run **AI Session Dock: Show Sessions** from the Command Palette. Open the overlapping speech bubbles in the Activity Bar to return to the list.
-
-| Shortcut in the sidebar | Action |
+| In the sidebar | What to do |
 | --- | --- |
-| Ctrl+F | Focus title search |
-| ↓ / ↑ | Select a session or return to search |
-| Enter | Open the selected session or the first visible search result |
-| Ctrl+Enter | Open beside the current editor |
-| F2 | Rename the original conversation |
-| Esc | Dismiss a menu, clear search, then reset status filters |
+| Blue line on the left | The session has an open editor tab. The stronger line marks the active one. |
+| **Running** | A reply or tool call is in progress. Choose this filter to see ongoing work. |
+| **Needs Input** | Answer a structured question in the original tab. These sessions stay in **Running**. This excludes ordinary chat questions and permission dialogs. |
+| **Unread** | Open the session from the list to clear the dot. Selecting the filter leaves replies unread. |
 
-An open Codex tab is reused in its existing editor group. An unread badge clears when you open the conversation through the sidebar. Reading it directly in a provider tab may leave the badge visible.
+- **Find an older chat.** Switch to **All Projects** and search by title or issue number. Search includes titles beyond **Show more**. Star a conversation to keep it at the top.
+- **Keep two sessions side by side.** Select a row with the arrow keys and press `Ctrl+Enter` (`⌘Enter` on macOS). An already open Codex session reuses its tab.
+- **Rename the original.** Press `F2` on an editable row. The new title is saved in Codex or Claude Code. Favorites and read markers are local to AI Session Dock.
 
-## Data and network access
+## Usage and MCP connections
 
-- **Session data.** The extension reads local session metadata and watches recent activity in local transcript files. If a title is missing, a summary or part of the first prompt may be visible in the list. Renaming writes to the provider's session. Favorites do not extend the provider's retention policy.
-- **Local preferences.** VS Code stores favorite IDs, activity tracking and read timestamps, filters and panel preferences. The extension has no separate account or analytics service.
-- **Usage.** While the sidebar is visible, the extension can query both providers for account email and usage limits, even with the usage panel collapsed. These checks can contact provider services. Claude usage reporting uses an experimental SDK interface.
-- **MCP.** Expanding or refreshing the MCP panel, or switching projects there, can start configured server processes and contact remote services. Only check configurations you trust. The check asks for server status and tool names. It does not invoke tools or send a model prompt. Results reflect a separate connection check and can differ from an individual chat.
+<p align="center">
+  <a href="docs/usage-en.png"><img src="docs/usage-en.png" width="47%" alt="Remaining usage for both tools, including separate Claude weekly total and model limits"></a>
+  <a href="docs/mcp-en.png"><img src="docs/mcp-en.png" width="47%" alt="MCP server comparison showing a connected server in Codex that needs authentication in Claude Code"></a>
+</p>
 
-## Testing and reports
+**Remaining usage** shows the signed-in account, available limits and reset times in your local time zone. Select the reset heading to show time remaining. Claude can report separate overall and model-specific weekly limits.
 
-The Node tests use synthetic data. Some integration tests skip when corresponding CLIs or an SDK are unavailable. To run the optional browser suite, install Playwright 1.59.1 locally with `npm install --no-save --package-lock=false playwright@1.59.1`, run `npx playwright install chromium`, then run `node test/browser.cjs`.
+**MCP Connections** compares server status and available tool names for a folder. The first check per folder in this window asks for permission. It can start processes and contact services. The check does not call tools or send a model prompt. Results can differ from a particular chat.
 
-[Report a problem](https://github.com/mjkweon17/ai-session-dock/issues) with your OS, VS Code and provider versions, expected behavior and steps to reproduce. Remove private titles, transcripts, tokens, account details, paths and server names before sharing.
+## FAQ
 
-## License
+**Why is a session missing?**
 
-[MIT](https://github.com/mjkweon17/ai-session-dock/blob/main/LICENSE). AI Session Dock is an independent project. OpenAI, Anthropic and Microsoft do not sponsor or endorse it.
+**Current Workspace** matches the exact root folders in the window. Try **All Projects** for subfolders, clear filters and refresh. Check that you are in the right local, WSL or remote window. [Tool detection and custom paths](docs/guide.md#tool-detection)
+
+**Why can I see a chat but not open or rename it?**
+
+Opening needs the original VS Code extension. Claude Code resumes from the first workspace folder or a related Git worktree. If prompted, open the original folder in a new window. Without a compatible Claude Agent SDK, local transcripts can appear read-only. Screen sharing mode also disables renaming.
+
+**Why is a reply still unread after I read the tab?**
+
+The dock tracks opens from its own list. Select the session there to acknowledge the latest reply. A later reply gets a new dot.
+
+**How do I share my screen safely?**
+
+Click the crossed-out eye in the sidebar title. Screen sharing mode replaces titles with numbers, masks folders and emails, and hides MCP. Other tabs and dialogs remain visible. To hide just your email, enable `aiSessionDock.hideEmail`. Neither option turns off usage checks.
+
+**Where is my history stored?**
+
+Your tools keep the original conversations and control retention. AI Session Dock reads local metadata and parts of transcripts. It has no separate account, conversation database or analytics service. **AI Session Dock: Reset Local Session Dock Data…** clears the dock’s preferences and read history after confirmation. Your chats, titles and VS Code settings stay intact.
+
+[User guide](docs/guide.md) · [Report a problem](https://github.com/mjkweon17/ai-session-dock/issues) · [MIT license](https://github.com/mjkweon17/ai-session-dock/blob/main/LICENSE)
+
+Please remove private titles, paths, emails, server names and credentials from public reports. AI Session Dock is an independent project unaffiliated with OpenAI, Anthropic or Microsoft.

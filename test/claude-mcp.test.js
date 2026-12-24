@@ -1,4 +1,6 @@
 'use strict';
+
+require('../src/i18n').setLanguage('ko');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -139,3 +141,55 @@ test('installed Claude reads trusted user and local stdio servers without projec
       assert.equal(fs.existsSync(path.join(home,'hook')),false);
     } finally {client.dispose();}
   });
+
+test('aborting one Claude MCP check closes its query and leaves a concurrent check intact', async t => {
+  const { setTimeout: wait } = require('node:timers/promises');
+  const { client, cwd, home } = fixture(t, `
+    import { writeFileSync } from 'node:fs';
+    export function query({ options }) {
+      const blocked = options.cwd !== process.env.HOME;
+      return {
+        async mcpServerStatus() {
+          if (!blocked) return [];
+          writeFileSync(process.env.HOME+'/reading','');
+          await new Promise(()=>{});
+        },
+        close() { if (blocked) writeFileSync(process.env.HOME+'/closed',''); }
+      };
+    }
+  `);
+  const controller = new AbortController();
+  const started = path.join(home,'reading');
+  const closed = path.join(home,'closed');
+  const blocked = client.read(cwd, controller.signal);
+  for (let i=0; i<200 && !fs.existsSync(started); i++) await wait(10);
+  assert.ok(fs.existsSync(started));
+  const other = client.read(home);
+  controller.abort();
+  await assert.rejects(blocked, {key:'claudeMcp'});
+  assert.deepEqual(await other, []);
+  for (let i=0; i<200 && !fs.existsSync(closed); i++) await wait(10);
+  assert.ok(fs.existsSync(closed));
+});
+
+test('MCP rows survive cleanup of a worker kept alive by an idle SDK handle', {timeout: 8500}, async t=>{
+  const {client,cwd} = fixture(t,`
+    export function query(){
+      return {
+        async mcpServerStatus() { return [{name:'example',status:'connected',tools:[]}]; },
+        close(){ setInterval(()=>{}, 60000); }
+      };
+    }`, 1200);
+  assert.deepEqual(await client.read(cwd),[{name:'example',state:'connected',tools:[]}]);
+});
+
+test('an SDK error after the MCP reply does not erase an already verified result', async t => {
+  const { client, cwd } = fixture(t, `
+    export function query() {
+      return {
+        async mcpServerStatus() { return []; },
+        close() { setTimeout(() => { throw new Error('late SDK error'); }, 30); }
+      };
+    }`);
+  assert.deepEqual(await client.read(cwd), []);
+});

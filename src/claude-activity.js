@@ -1,15 +1,14 @@
 'use strict';
 
-const { constants } = require('node:fs');
-const { open } = require('node:fs/promises');
-const { homedir } = require('node:os');
+const { openRegularFile } = require('./local-file');
+const { userHome } = require('./runtime');
 const path = require('node:path');
 const { uuid } = require('./model');
 
 const maxTail = 128 * 1024;
 const staleAfter = 30 * 60_000;
 
-// Match the Claude SDK's Linux project directory, including its long-path suffix.
+// Match the Claude SDK's project directory, including its long-path suffix.
 function claudeActivityPath({ id, cwd }, env = process.env) {
   if (typeof id !== 'string' || !uuid.test(id) || typeof cwd !== 'string' || !path.isAbsolute(cwd)) return;
   const project = path.resolve(cwd);
@@ -19,7 +18,7 @@ function claudeActivityPath({ id, cwd }, env = process.env) {
     for (let i = 0; i < project.length; i++) hash = (31 * hash + project.charCodeAt(i)) | 0;
     key = key.slice(0, 200) + '-' + Math.abs(hash).toString(36);
   }
-  const root = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || homedir(), '.claude');
+  const root = env.CLAUDE_CONFIG_DIR || path.join(userHome(env), '.claude');
   if (!path.isAbsolute(root)) return;
   return path.join(root, 'projects', key, id + '.jsonl');
 }
@@ -56,33 +55,65 @@ function stateOf(row) {
   return 'running';
 }
 
+function activity(state, at) {
+  if ((state === 'running' || state === 'waiting') && Date.now() - at >= staleAfter) state = 'idle';
+  return { state, at };
+}
+
 async function readClaudeActivity(item) {
   if (!item || (item.provider && item.provider !== 'claude') || typeof item.id !== 'string' || !uuid.test(item.id)) return;
   const file = item.activityPath || claudeActivityPath(item);
   if (typeof file !== 'string' || !path.isAbsolute(file) || path.basename(file) !== item.id + '.jsonl') return;
   let handle;
   try {
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const stats = await handle.stat();
-    if (!stats.isFile() || !stats.size) return;
+    const opened = await openRegularFile(file);
+    if (!opened) return;
+    handle = opened.handle;
+    const stats = opened.stats;
     const size = Math.min(stats.size, maxTail);
     const buffer = Buffer.allocUnsafe(size);
     const { bytesRead } = await handle.read(buffer, 0, size, stats.size - size);
     if (bytesRead !== size) return;
     const lines = buffer.toString('utf8').split('\n');
+    // Walk only the latest tool batch backwards. Results for parallel tools
+    // can arrive while Claude is still waiting for an answer.
+    const results = new Map();
+    let toolAt;
     // Never parse a clipped record. A following write may finish an in-flight line.
     for (let i = lines.length - 1; i >= (stats.size > size ? 1 : 0); i--) {
       if (!lines[i]) continue;
       let row;
-      try { row = JSON.parse(lines[i]); } catch { return; }
+      try { row = JSON.parse(lines[i]); } catch { break; }
       if (!row || row.sessionId !== item.id || row.isSidechain || !row.timestamp) continue;
       const at = Date.parse(row.timestamp);
       if (!Number.isFinite(at) || at <= 0) continue;
       const state = stateOf(row);
       if (!state) continue;
-      if (state === 'running' && Date.now() - at >= staleAfter) return { state: 'idle', at };
-      return { state, at };
+      const blocks = row.message?.content;
+      if (state === 'running' && Array.isArray(blocks)) {
+        if (row.type === 'user' && blocks.some(b => b?.type === 'tool_result')) {
+          toolAt ??= at;
+          for (const b of blocks) {
+            if (b?.type === 'tool_result' && b.tool_use_id && !results.has(b.tool_use_id)) {
+              results.set(b.tool_use_id, b.is_error === true);
+            }
+          }
+          continue;
+        }
+        if (row.type === 'assistant' && blocks.some(b => b?.type === 'tool_use')) {
+          toolAt ??= at;
+          const questions = blocks.filter(b => b?.type === 'tool_use' && b.name === 'AskUserQuestion'
+            && typeof b.id === 'string' && b.id.trim());
+          if (questions.some(q => !results.has(q.id))) return activity('waiting', toolAt);
+          if (questions.some(q => results.get(q.id))) return activity('idle', toolAt);
+          if (questions.length) return activity('running', toolAt);
+          continue;
+        }
+      }
+      if (toolAt) break;
+      return activity(state, at);
     }
+    if (toolAt) return activity('running', toolAt);
   } catch {
     // The transcript can disappear or rotate between a filesystem event and this read.
     return;

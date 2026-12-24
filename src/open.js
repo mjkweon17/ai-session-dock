@@ -3,7 +3,8 @@
 const { realpath } = require('node:fs/promises');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { names, uuid } = require('./model');
+const { names, uuid, folderKey } = require('./model');
+const { t } = require('./i18n');
 const git = promisify(execFile);
 
 const newCommands = {
@@ -13,34 +14,40 @@ const newCommands = {
 
 async function canResumeClaude(root, folder) {
   if (!root || !folder) return false;
-  if (root === folder) return true;
+  if (folderKey(root) === folderKey(folder)) return true;
   try {
     const [project, target] = await Promise.all([realpath(root), realpath(folder)]);
-    if (project === target) return true;
+    if (folderKey(project) === folderKey(target)) return true;
     const { stdout } = await git('git', ['-C', project, 'worktree', 'list', '--porcelain', '-z'],
       { timeout: 3000, windowsHide: true });
-    return stdout.split('\0').includes('worktree ' + target);
+    return stdout.split('\0').some(line => line.startsWith('worktree ') && folderKey(line.slice(9)) === folderKey(target));
   } catch {
     return false;
   }
 }
 
-function createLauncher(vscode, tabs) {
+function createLauncher(vscode, tabs, editors = Object.keys(names)) {
   const { commands, window, ViewColumn, Uri } = vscode;
   async function launch(provider) {
-    if (!Object.hasOwn(newCommands, provider)) return;
+    if (!Object.hasOwn(newCommands, provider) || !editors.includes(provider)) return;
     await commands.executeCommand(newCommands[provider]);
   }
   async function choose() {
+    if (!editors.length) return window.showWarningMessage(t('hostInstallEditor'));
+    if (editors.length === 1) return launch(editors[0]);
     const picked = await window.showQuickPick(
-      Object.entries(names).map(([provider, label]) => ({ label, provider })),
-      { title: '새 세션', placeHolder: '대화를 시작할 확장을 선택하세요.' }
+      editors.map(provider => ({ label: names[provider], provider })),
+      { title: t('hostNewSession'), placeHolder: t('hostPickEditor') }
     );
     if (picked) await launch(picked.provider);
   }
 
   async function open(session, primaryRoot, beside = false) {
-    if (!session || !uuid.test(session.id)) throw new Error('세션 ID를 확인할 수 없습니다.');
+    if (!session || !uuid.test(session.id)) throw new Error(t('hostInvalidSession'));
+    if (!editors.includes(session.provider)) {
+      await window.showWarningMessage(t('hostInstallProvider', { provider: names[session.provider] }));
+      return false;
+    }
     const column = beside ? ViewColumn.Beside : ViewColumn.Active;
     if (session.provider === 'codex') {
       const uri = Uri.from({ scheme: 'openai-codex', authority: 'route', path: '/local/' + session.id });
@@ -52,13 +59,18 @@ function createLauncher(vscode, tabs) {
       return;
     }
     if (session.provider !== 'claude') return;
-    if (!session.cwd) throw new Error('Claude Code에서 대화가 저장된 폴더를 확인하세요.');
+    if (!session.cwd) throw new Error(t('hostCheckFolder'));
     if (!await canResumeClaude(primaryRoot, session.cwd)) {
-      const action = '폴더를 새 창에서 열기';
+      const action = t('hostOpenFolder');
       const answer = await window.showInformationMessage(
-        'Claude Code에서 이 대화를 이어가려면 원래 폴더를 연 뒤 AI Session Dock에서 다시 선택하세요. ' + session.cwd, action
+        t('hostResumeClaude', { folder: session.cwd }), action
       );
-      if (answer === action) await commands.executeCommand('vscode.openFolder', Uri.file(session.cwd), { forceNewWindow: true });
+      if (answer === action) {
+        const current = vscode.workspace?.workspaceFolders?.[0]?.uri;
+        const file = Uri.file(session.cwd);
+        const folder = current?.scheme === 'vscode-remote' ? current.with({ path: file.path, query: '', fragment: '' }) : file;
+        await commands.executeCommand('vscode.openFolder', folder, { forceNewWindow: true });
+      }
       return false;
     }
     const reveal = () => commands.executeCommand('claude-vscode.editor.open', session.id, undefined, column,

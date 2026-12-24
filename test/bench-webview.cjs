@@ -21,17 +21,18 @@ async function benchmark(browser) {
   await p.route('**/*', route => {
     const url = route.request().url();
     if (url === origin + '/') {
-      const body = page({mediaPath, cspSource:origin, url:file=>origin+'/'+file});
+      const body = page({mediaPath, language:'ko', cspSource:origin, url:file=>origin+'/'+file});
       return route.fulfill({ contentType:'text/html', body });
     }
     const file = url.slice(origin.length + 1);
-    if (['ui.js','ui.css','search-title.js','usage.js','mcp.js'].includes(file)) return route.fulfill({path:path.join(mediaPath,file)});
+    if (['ui.js','ui.css','i18n.js','search-title.js','usage.js','mcp.js'].includes(file)) return route.fulfill({path:path.join(mediaPath,file)});
     return route.abort();
   });
   await p.addInitScript(() => {
     window.acquireVsCodeApi = () => ({getState(){}, setState(){}, postMessage(){}});
   });
   await p.goto(origin);
+  assert.deepEqual(errors,[]);
   const stats = await p.evaluate(async mode => {
     const base = new Date().setHours(12,0,0,0);
     const items = Array.from({length:952}, (_,i) => ({
@@ -100,6 +101,17 @@ async function benchmark(browser) {
         };
       };
     }
+    const measureRefresh = (rowCount, count) => measure(() => {
+      const message = full();
+      return {
+        act:()=>send(message),
+        verify:after=>{
+          check(after.length===rowCount && after[1].dataset.key===items[1].key,'Unexpected snapshot rows');
+          check(groups.querySelector('[data-key=key1]').dataset.tab==='active' && groups.querySelector('[data-key=key2]').dataset.tab==='open','Stale tab status');
+        }
+      };
+    },count,5);
+    const refresh = measureRefresh(68,41);
     const status = measure(update(false),41,10);
     const reorder = measure(update(true),41,10);
     const queries=['검','검색','검색 2','검색 25','검색 251',''];
@@ -115,15 +127,34 @@ async function benchmark(browser) {
         }
       };
     },60,12);
+    while (rows().length < items.length) {
+      const before = rows().length;
+      groups.querySelector('.load-more').click();
+      check(rows().length > before,'More failed to show additional sessions');
+    }
+    search.focus();
+    const expanded = measureRefresh(items.length,21);
     observer.disconnect();
-    return {mode, sessions:items.length, status, reorder, input};
+    return {mode, sessions:items.length, refresh, status, reorder, input, expanded};
   },mode);
   assert.deepEqual(errors,[]);
   // After DOM churn, measure the surviving browser JS heap independently of timings.
   const cdp = await p.context().newCDPSession(p);
-  await cdp.send('HeapProfiler.collectGarbage');
-  const {usedSize} = await cdp.send('Runtime.getHeapUsage');
-  stats.postGcJsKiB = Math.round(usedSize / 1024);
+  const heapKiB = async () => {
+    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await cdp.send('HeapProfiler.collectGarbage');
+    return Math.round((await cdp.send('Runtime.getHeapUsage')).usedSize / 1024);
+  };
+  stats.expandedJsKiB = await heapKiB();
+  await p.evaluate(() => {
+    const search = document.querySelector('#search');
+    search.value = '검색 251';
+    search.dispatchEvent(new Event('input', {bubbles:true}));
+    search.value = '';
+    search.dispatchEvent(new Event('input', {bubbles:true}));
+  });
+  assert.equal(await p.locator('.row').count(),68);
+  stats.postGcJsKiB = await heapKiB();
   await cdp.detach();
   console.log(JSON.stringify(stats,null,2));
 }

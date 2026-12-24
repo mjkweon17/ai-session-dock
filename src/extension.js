@@ -2,8 +2,8 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const os = require('node:os');
-const { existsSync } = require('node:fs');
+const { setLanguage, t, LocalizedError } = require('./i18n');
+const { detect, checkSetup } = require('./setup');
 const { createCodexProvider, createCodexUsage } = require('./codex');
 const { createClaudeUsage } = require('./claude-usage');
 const { UsagePanel } = require('./usage');
@@ -15,72 +15,107 @@ const { createLauncher } = require('./open');
 const { SessionTabs } = require('./tabs');
 const { SessionList } = require('./controller');
 const { page } = require('./page');
-const { ActivityMonitor } = require('./activity');
+const { Sidebar } = require('./sidebar');
+const { ActivityMonitor, newSessionDirs } = require('./activity');
+const { PrivateSessions, resetLocalData, revisionKey } = require('./privacy');
 
+const privacySetting = 'aiSessionDock.privacyMode';
+const usageSetting = 'aiSessionDock.usageMode';
+const emailSetting = 'aiSessionDock.hideEmail';
 const viewId = 'aiSessionDock.list';
+const languageSetting = 'aiSessionDock.language';
 
 function workspaceRoots() {
   return [...new Set((vscode.workspace.workspaceFolders || []).map(folder => path.resolve(folder.uri.fsPath)))];
 }
 
-function codexBinary(folder) {
-  const arch = process.arch === 'x64' ? 'x86_64' : process.arch === 'arm64' ? 'aarch64' : process.arch;
-  const candidates = [
-    folder && path.join(folder, 'bin', process.platform + '-' + arch, 'codex'),
-    folder && path.join(folder, 'bin', process.platform + '-' + process.arch, 'codex'),
-    path.join(os.homedir(), '.local', 'bin', 'codex')
-  ];
-  return candidates.find(file => file && existsSync(file)) || 'codex';
-}
-
 function activate(context) {
   const subscriptions = context.subscriptions;
-  const codex = vscode.extensions.getExtension('openai.chatgpt')?.extensionPath;
-  const claude = vscode.extensions.getExtension('anthropic.claude-code')?.extensionPath;
+  const updateLanguage = () => setLanguage(vscode.workspace.getConfiguration().get(languageSetting), vscode.env.language);
+  updateLanguage();
+  const setup = detect(vscode, context, workspaceRoots());
+  const { codex, claude } = setup.extensions;
+  const { providers, editors, options } = setup;
+  const clients = factories => Object.fromEntries(providers.map(key => [key, factories[key](options[key])]));
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   const warn = text => vscode.window.showWarningMessage(text);
-  let currentView;
-  const codexOptions = { binary: codexBinary(codex), cwd: os.homedir() };
-  const claudeBinary = claude && path.join(claude, 'resources', 'native-binary', 'claude');
+  const read = key => vscode.workspace.getConfiguration().get(key);
+  let privacy = read(privacySetting) === true ? new PrivateSessions() : undefined;
   const send = message => {
-    if (currentView?.visible) currentView.webview.postMessage(message);
+    if (!sidebar.visible) return;
+    if (providers.length < 2 && ['sessions', 'usage', 'mcp'].includes(message.type)) {
+      message = { ...message, providers };
+    }
+    if (message.type === 'sessions') {
+      const revision = context.globalState.get(revisionKey);
+      if (revision) message = { ...message, revision };
+    }
+    sidebar.send(privacy ? privacy.message(message) : message);
   };
   const groups = vscode.window.tabGroups;
   const tabs = new SessionTabs(groups, send);
-  const launcher = createLauncher(vscode, tabs);
-  const claudeOptions = { binary: claudeBinary && existsSync(claudeBinary) ? claudeBinary : undefined };
+  const launcher = createLauncher(vscode, tabs, editors);
   const mcp = new McpPanel({
     send, workspaceRoots,
-    clients: { codex:createCodexMcp(codexOptions), claude:createClaudeMcp(claudeOptions) }
+    async confirm(cwd) {
+      if (!sidebar.visible || !vscode.workspace.isTrusted || privacy) return false;
+      const allow = t('hostMcpCheck');
+      const result = await vscode.window.showWarningMessage(t('hostMcpAllow'), {
+        modal: true, detail: t('hostMcpDetail', { folder: cwd })
+      }, allow);
+      return result === allow && sidebar.visible && vscode.workspace.isTrusted && !privacy;
+    },
+    clients: clients({ codex: createCodexMcp, claude: createClaudeMcp })
   });
   const usage = new UsagePanel({
     store: context.globalState,
     send,
-    clients: {
-      codex: createCodexUsage(codexOptions),
-      claude: createClaudeUsage(claudeOptions)
-    }
+    clients: clients({ codex: createCodexUsage, claude: createClaudeUsage })
   });
+
+  const sidebar = new Sidebar({
+    media, usage, mcp, handle,
+    trusted: () => vscode.workspace.isTrusted,
+    usageError: () => warn(t('errorUsageView')),
+    render: webview => page({
+      mediaPath: media.fsPath,
+      url: file => webview.asWebviewUri(vscode.Uri.joinPath(media, file)).toString(),
+      cspSource: webview.cspSource,
+      codex, claude
+    })
+  });
+
+  function configurePrivacy() {
+    const enabled = read(privacySetting) === true;
+    const changed = enabled !== !!privacy;
+    if (changed) {
+      privacy = enabled ? new PrivateSessions() : undefined;
+      sidebar.hidePanels();
+    }
+    mcp.setPrivate(enabled);
+    usage.configure({ mode: read(usageSetting) || 'auto', hideEmail: enabled || read(emailSetting) === true });
+    if (changed) sidebar.reload();
+  }
+  configurePrivacy();
+
   const list = new SessionList({
-    providers: {
-      codex: createCodexProvider(codexOptions),
-      claude: createClaudeProvider()
-    },
+    providers: clients({ codex: createCodexProvider, claude: createClaudeProvider }),
     store: context.globalState,
     activity: new ActivityMonitor({
       store: context.globalState,
-      onChange: keys => { if (currentView?.visible) list.publishActivity(keys); },
+      newDirs: roots => newSessionDirs(roots, new Date(), providers),
+      onChange: keys => { if (sidebar.visible) list.publishActivity(keys); },
       onCompleted: (provider, at) => usage.completed(provider, at),
       onNew: () => {
-        if (!currentView?.visible) list.needsRefresh = true;
-        else if (list.pending.size) list.activity.discover();
+        if (!sidebar.visible) list.needsRefresh = true;
+        else if (list.pending.size) list.activity.discover(300);
         else handle({ action: 'refresh' });
       }
     }),
     workspaceRoots,
     launcher,
     send: message => {
-      if (currentView?.visible) send(message.type === 'sessions'
+      if (sidebar.visible) send(message.type === 'sessions'
         ? { ...message, tabs: tabs.forItems(message.items) } : message);
     },
     askTitle: options => vscode.window.showInputBox(options),
@@ -89,78 +124,91 @@ function activate(context) {
 
   async function handle(message) {
     try {
+      if (sidebar.resetting) return;
+      if (message.action === 'setup') return await checkSetup(vscode, setup);
+      if (privacy && ['pin', 'open', 'beside', 'rename'].includes(message.action)) {
+        const active = privacy;
+        const alias = message.key;
+        const key = active.originals.get(alias);
+        if (!key || message.action === 'rename') return;
+        if (message.action !== 'pin') {
+          const open = t('hostPrivateOpenAction');
+          const result = await vscode.window.showWarningMessage(t('hostPrivateOpen'), {
+            modal: true, detail: t('hostPrivateOpenDetail')
+          }, open);
+          if (result !== open || privacy !== active || active.originals.get(alias) !== key || sidebar.resetting) return;
+        }
+        message = { action: message.action, key };
+      }
       await list.handle(message);
     } catch (error) {
       if (message.action === 'rename') {
-        const detail = String(error?.message || '');
-        const safe = /^[가-힣A-Za-z0-9 ,.]{1,145}$/.test(detail);
-        warn(safe ? detail : '제목을 저장하지 못했습니다. 목록을 새로 고쳐 확인하세요.');
+        warn(error instanceof LocalizedError ? t(error.key) : t('errorRename'));
       } else if (message.action === 'pin') {
-        warn('즐겨찾기를 저장하지 못했습니다. 다시 시도하세요.');
+        warn(t('errorPin'));
       } else {
-        warn('세션을 열 수 없습니다. 해당 확장이 이 창에서 활성화되어 있는지 확인하세요.');
+        warn(t('errorOpen'));
       }
     }
   }
 
-  const viewProvider = {
-    resolveWebviewView(view) {
-      currentView = view;
-      const webview = view.webview;
-      webview.options = { enableScripts: true, localResourceRoots: [media] };
-      let ready = false;
-      const receive = webview.onDidReceiveMessage(message => {
-        if (currentView !== view || !message) return;
-        if (message.action === 'usageReady') {
-          ready = true;
-          if (view.visible) { mcp.show(); usage.show(); }
-          return;
-        }
-        if (message.action === 'mcpView' || message.action === 'mcpRefresh' || message.action === 'mcpFolder') {
-          if (view.visible && vscode.workspace.isTrusted) return mcp.handle(message);
-          return;
-        }
-        if (message.action === 'usageRefresh' || message.action === 'usageView') {
-          return usage.handle(message).catch(() => warn('사용량 표시 설정을 저장하지 못했습니다.'));
-        }
-        return handle(message);
-      });
-      const visibility = view.onDidChangeVisibility(() => {
-        if (currentView !== view) return;
-        if (view.visible) {
-          handle({ action: 'focus' });
-          if (ready) { mcp.show(); usage.show(); }
-        } else { mcp.hide(); usage.hide(); }
-      });
-      view.onDidDispose(() => {
-        if (currentView === view) {
-          currentView = undefined;
-          mcp.hide();
-          usage.hide();
-        }
-        receive.dispose();
-        visibility.dispose();
-      });
-      webview.html = page({
-        mediaPath: media.fsPath,
-        url: file => webview.asWebviewUri(vscode.Uri.joinPath(media, file)).toString(),
-        cspSource: webview.cspSource,
-        codex, claude
-      });
+  async function togglePrivacy() {
+    try {
+      await vscode.workspace.getConfiguration().update(privacySetting, !privacy, vscode.ConfigurationTarget.Global);
+    } catch {
+      warn(t('hostPrivacyFailed'));
     }
-  };
+  }
+
+  function clearIndexes() {
+    if (privacy) privacy = new PrivateSessions();
+    tabs.reset();
+  }
+
+  async function resetData() {
+    if (sidebar.resetting) return;
+    const reset = t('hostResetAction');
+    const result = await vscode.window.showWarningMessage(t('hostReset'), {
+      modal: true, detail: t('hostResetDetail')
+    }, reset);
+    if (result !== reset || sidebar.resetting) return;
+    sidebar.resetting = true;
+    try {
+      clearIndexes();
+      await resetLocalData(context.globalState, list, usage, mcp);
+      void vscode.window.showInformationMessage(t('hostResetDone'));
+    } catch {
+      warn(t('hostResetFailed'));
+    } finally {
+      sidebar.finishReset();
+      if (sidebar.visible) await list.refresh();
+    }
+  }
+
   const register = vscode.commands.registerCommand;
   const focus = () => vscode.commands.executeCommand(viewId + '.focus');
-  subscriptions.push(list, usage, mcp, vscode.window.registerWebviewViewProvider(viewId, viewProvider),
-    groups.onDidChangeTabs(() => tabs.changed()),
+  subscriptions.push(sidebar, list, usage, mcp, vscode.window.registerWebviewViewProvider(viewId, sidebar),
+    groups.onDidChangeTabs(event => {
+      tabs.changed();
+      if (providers.includes('codex') && tabs.hasNewCodexTab(event)) list.activity.discover(300);
+    }),
     groups.onDidChangeTabGroups(() => tabs.changed()),
+    register('aiSessionDock.checkSetup', () => checkSetup(vscode, setup)),
     register('aiSessionDock.show', focus),
+    register('aiSessionDock.togglePrivacy', togglePrivacy),
+    register('aiSessionDock.resetData', resetData),
     register('aiSessionDock.new', () => handle({ action: 'new' })),
-    register('aiSessionDock.refresh', () => currentView?.visible ? list.refresh() : focus()),
+    register('aiSessionDock.refresh', () => sidebar.visible ? list.refresh() : focus()),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if ([privacySetting, usageSetting, emailSetting].some(key => event.affectsConfiguration(key))) configurePrivacy();
+      if (event.affectsConfiguration('aiSessionDock.codexMcpEnv')) mcp.workspaceChanged();
+      if (event.affectsConfiguration(languageSetting) && updateLanguage()) sidebar.reload();
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       mcp.workspaceChanged();
+      clearIndexes();
       list.workspaceChanged();
-      if (currentView?.visible) list.refresh();
+      if (sidebar.visible) list.refresh();
     }));
 }
 

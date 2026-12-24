@@ -9,15 +9,16 @@ const { readClaudeActivity, claudeActivityPath } = require('./claude-activity');
 
 const firstUseKey = 'aiSessionDock.activitySince.v1';
 const seenKey = key => 'aiSessionDock.seen.v1.' + key;
+const inProgress = event => event?.state === 'running' || event?.state === 'waiting';
 
-function newSessionDirs(roots, now = new Date()) {
+function newSessionDirs(roots, now = new Date(), providers = ['codex','claude']) {
   const base = process.env.CODEX_HOME || path.join(homedir(), '.codex');
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
   const dirs = new Set();
-  for (const date of [now, local]) {
+  for (const date of providers.includes('codex') ? [now, local] : []) {
     dirs.add(path.join(base, 'sessions', ...date.toISOString().slice(0, 10).split('-')));
   }
-  for (const cwd of roots) {
+  for (const cwd of providers.includes('claude') ? roots : []) {
     const file = claudeActivityPath({ id: '00000000-0000-4000-8000-000000000000', cwd });
     if (file) dirs.add(path.dirname(file));
   }
@@ -46,13 +47,14 @@ class ActivityMonitor {
     this.mtimes = new Map();
     this.watchers = new Map();
     this.pending = new Map();
+    this.candidates = new Map();
     this.missing = new Set();
     this.roots = [];
   }
 
   get(key) {
     const event = this.events.get(key);
-    if (event?.state === 'running') return event;
+    if (inProgress(event)) return event;
     if (event?.state === 'completed' && event.at > this.since && event.at > (this.store.get(seenKey(key)) || 0)) {
       return { state: 'unread', at: event.at };
     }
@@ -68,7 +70,7 @@ class ActivityMonitor {
     // A second reply may arrive while the original editor is opening.
     if (this.get(key)?.at !== displayed.at) return;
     await this.store.update(seenKey(key), displayed.at);
-    if (!this.disposed) {
+    if (!this.disposed && this.events.get(key)?.at === displayed.at) {
       this.changedKeys.delete(key);
       this.onChange([key]);
     }
@@ -85,7 +87,7 @@ class ActivityMonitor {
     this.fileDirs.clear();
     for (const rows of maps.values()) {
       for (const item of rows.values()) {
-        const file = item.provider === 'claude' ? claudeActivityPath(item) : item.activityPath;
+        const file = item.activityPath || (item.provider === 'claude' && claudeActivityPath(item));
         if (file && path.isAbsolute(file)) {
           current.set(file, item);
           this.fileDirs.add(path.dirname(file));
@@ -106,33 +108,44 @@ class ActivityMonitor {
     }
     this.files = current;
     this.ensureWatches();
+    for (const file of this.candidates.keys()) {
+      if (current.has(file) || !this.watchers.has(path.dirname(file))) this.candidates.delete(file);
+    }
     const cutoff = Math.min(this.since, Date.now() - STALE_RUN_MS);
     const iterator = current.entries();
     // Bound the number of open descriptors even in a workspace with many years of sessions.
     const scan = async () => {
       for (const [file, item] of iterator) {
         if (this.disposed || this.files !== current) return;
-        const info = await stat(file).catch(() => null);
-        if (!info || info.mtimeMs < cutoff || this.files !== current) continue;
-        if (this.mtimes.get(file) === info.mtimeMs) continue;
-        if (await this.inspect(file, item) && !this.disposed && this.files === current) {
-          this.mtimes.set(file, info.mtimeMs);
-        }
+        await this.inspectChanged(file, item, cutoff);
       }
     };
     await Promise.all(Array.from({ length: 4 }, scan));
   }
 
+  async inspectChanged(file, item, cutoff = 0) {
+    const files = this.files;
+    const info = await stat(file).catch(() => null);
+    if (!info || this.files !== files || info.mtimeMs < cutoff) return;
+    const previous = this.mtimes.get(file);
+    const { mtimeMs, ctimeMs, size } = info;
+    if (previous?.mtimeMs === mtimeMs && previous.ctimeMs === ctimeMs && previous.size === size) return;
+    if (await this.inspect(file, item) && this.files === files) {
+      this.mtimes.set(file, { mtimeMs, ctimeMs, size });
+    }
+  }
+
   async inspect(file, item) {
     const files = this.files;
     if (this.disposed || files.get(file) !== item) return;
-    const event = await (item.provider === 'codex' ? readCodexActivity(item) : readClaudeActivity(item));
+    const event = await (item.provider === 'codex'
+      ? readCodexActivity(item, this.events.get(item.key)) : readClaudeActivity(item));
     if (!event || this.disposed || this.files !== files) return;
     const previous = this.events.get(item.key);
     if (previous && previous.at > event.at) return;
     const before = this.get(item.key);
     this.events.set(item.key, event);
-    if (event.state === 'running') this.running.add(file);
+    if (inProgress(event)) this.running.add(file);
     else this.running.delete(file);
     // Usage is per provider. Rediscovering older completions after a scope switch
     // still restores their unread state but shouldn't trigger another quota read.
@@ -157,26 +170,40 @@ class ActivityMonitor {
     }, 100);
   }
 
-  discover() {
-    if (this.discovery || this.disposed) return;
+  discover(delay = 2000) {
+    if (this.disposed || (this.discovery && this.discoverAt <= Date.now() + delay)) return;
+    clearTimeout(this.discovery);
+    this.discoverAt = Date.now() + delay;
     this.discovery = setTimeout(() => {
       this.discovery = undefined;
       this.onNew();
-    }, 2000);
+    }, delay);
   }
 
   changed(file, type) {
     if (this.disposed || !file.endsWith('.jsonl')) return;
     if (!this.files.has(file)) {
-      if (type === 'rename') this.discover();
+      if (path.basename(file).startsWith('rollout-')) {
+        // Creation can precede the first user message, or arrive as a change
+        // alone. Allow one later write to retry, then ignore unrelated streams.
+        if (!this.candidates.has(file)) {
+          if (this.candidates.size >= 256) this.candidates.delete(this.candidates.keys().next().value);
+          this.candidates.set(file, false);
+          this.discover(300);
+        } else if (type === 'change' && !this.discovery && !this.candidates.get(file)) {
+          this.candidates.set(file, true);
+          this.discover(750);
+        }
+      } else if (type === 'rename') this.discover();
       return;
     }
     // Throttle instead of waiting for the writer to go quiet during long tool calls.
+    if (type !== 'poll') this.mtimes.delete(file);
     if (this.pending.has(file)) return;
     this.pending.set(file, setTimeout(() => {
       this.pending.delete(file);
       const item = this.files.get(file);
-      if (item) void this.inspect(file, item);
+      if (item) void this.inspectChanged(file, item);
     }, 300));
   }
 
@@ -186,23 +213,28 @@ class ActivityMonitor {
     for (const dir of this.missing) if (!dirs.has(dir)) this.missing.delete(dir);
     for (const [dir, watcher] of this.watchers) {
       if (!dirs.has(dir)) {
-        watcher.close();
         this.watchers.delete(dir);
+        watcher.close();
       }
     }
     for (const dir of dirs) {
       if (this.watchers.has(dir)) continue;
       try {
-        const watcher = this.watchDir(dir, { persistent: false }, (type, name) => {
-          if (name) this.changed(path.join(dir, String(name)), type);
-        });
-        this.watchers.set(dir, watcher);
-        watcher.on('error', () => {
+        const drop = () => {
           if (this.watchers.get(dir) !== watcher) return;
-          watcher.close();
           this.watchers.delete(dir);
           this.missing.add(dir);
+          watcher.close();
+        };
+        const watcher = this.watchDir(dir, { persistent: false }, (type, name) => {
+          if (!name || this.watchers.get(dir) !== watcher) return;
+          // On Linux a removed directory emits its own basename and leaves an inert watcher.
+          if (type === 'rename' && String(name) === path.basename(dir)) return drop();
+          this.changed(path.join(dir, String(name)), type);
         });
+        this.watchers.set(dir, watcher);
+        watcher.on('error', drop);
+        watcher.on('close', drop);
         if (this.missing.delete(dir) || recheck) this.discover();
       } catch {
         this.missing.add(dir);
@@ -221,26 +253,39 @@ class ActivityMonitor {
         this.running.delete(file);
         this.events.set(key, { state: 'idle', at: event.at });
         this.notify(key);
-      } else this.changed(file, 'change');
+      } else this.changed(file, 'poll');
     }
   }
 
-  dispose() {
-    this.disposed = true;
+  detach() {
     clearInterval(this.tick);
     clearTimeout(this.notice);
     clearTimeout(this.discovery);
+    this.tick = this.notice = this.discovery = undefined;
+    this.roots = [];
     for (const timer of this.pending.values()) clearTimeout(timer);
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
     this.pending.clear();
-    this.files.clear();
+    this.candidates.clear();
+    this.files = new Map();
     this.fileDirs.clear();
     this.events.clear();
     this.mtimes.clear();
     this.running.clear();
     this.missing.clear();
     this.changedKeys.clear();
+  }
+
+  reset(since) {
+    this.detach();
+    this.since = since;
+    this.lastCompletion.clear();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.detach();
     this.lastCompletion.clear();
   }
 }

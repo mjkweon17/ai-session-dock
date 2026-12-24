@@ -86,6 +86,22 @@ test('draft and restored tabs use unique titles, ignoring defaults, collisions a
   assert.deepEqual(tracker.forItems([item('claude',tab.label),item('codex',draft.label)]),[]);
 });
 
+test('only a new Codex ID or draft title prompts discovery, without adding a placeholder tab', () => {
+  const draft = input('/extension/panel/new', 'Codex');
+  const { tracker } = setup([draft]);
+  tracker.forItems([codex]);
+  assert.equal(tracker.hasNewCodexTab({ opened: [draft, file, input('/local/' + id)] }), false);
+  draft.label = '첫 질문';
+  assert.equal(tracker.hasNewCodexTab({ changed: [draft] }), true);
+  assert.deepEqual(tracker.snapshot(), []);
+  assert.equal(tracker.hasNewCodexTab({ changed: [draft] }), false);
+  draft.input.uri.path = '/local/' + second;
+  assert.equal(tracker.hasNewCodexTab({ changed: [draft] }), true);
+  const fresh = item('codex',draft.label,second);
+  assert.deepEqual(tracker.forItems([codex,fresh]), [[fresh.key,'active']]);
+  assert.equal(tracker.hasNewCodexTab({ changed: [draft] }), false);
+});
+
 test('opening a duplicate from the list correlates the revealed Claude tab, including late events', async () => {
   const other = item('claude', claude.title, second);
   const { groups, tracker, messages, activate } = setup([file]);

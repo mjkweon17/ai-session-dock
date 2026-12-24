@@ -98,6 +98,27 @@ test('watches a real fixture for running → unread → cleared with no historic
   assert.equal(list.activity.watchers.size,0);
 });
 
+test('opening a question does not acknowledge it and the sidebar receives only state metadata', async t=>{
+  const { create, append, file, latest, key, messages } = setup(t);
+  const list = create();
+  await list.refresh();
+  append('task_started');
+  const write = payload => fs.appendFileSync(file, JSON.stringify({
+    timestamp:new Date().toISOString(),type:'response_item',payload
+  })+'\n');
+  write({type:'function_call',name:'request_user_input',call_id:'hidden-id',arguments:'private question'});
+  await eventually(()=>latest().activity==='waiting');
+  assert.equal(list.activity.running.has(file),true);
+  await list.handle({ action:'open', key });
+  list.publish();
+  assert.equal(latest().activity,'waiting');
+  write({type:'function_call_output',call_id:'hidden-id',output:'private answer'});
+  await eventually(()=>latest().activity==='running');
+  append('task_complete');
+  await eventually(()=>latest().activity==='unread');
+  assert.doesNotMatch(JSON.stringify(messages),/hidden-id|private question|private answer/);
+});
+
 test('a click only clears the completion that was visible when opening began', async t=>{
   const {create,key,append,latest}=setup(t);
   const list=create();
@@ -141,6 +162,25 @@ test('status timestamps can resurface older conversations, and activity is priva
   await list.refresh();
   assert.equal(list.activity.watchers.size,0);
   assert.equal(messages.at(-1).items.length,0);
+});
+
+test('change-only Codex creation retries once, coalesces writes and releases candidates', async t=>{
+  const { create, cwd } = setup(t);
+  const list = create(), monitor = list.activity;
+  let calls = 0;
+  monitor.onNew = () => { calls++; };
+  const file = path.join(cwd, 'rollout-demo-' + randomUUID() + '.jsonl');
+  await list.refresh();
+  const burst = () => { for (let i = 0; i < 100; i++) monitor.changed(file, 'change'); };
+  burst();
+  await eventually(() => calls === 1);
+  burst();
+  await eventually(() => calls === 2);
+  burst();
+  assert.equal(monitor.discovery, undefined);
+  assert.equal(monitor.candidates.size, 1);
+  await monitor.sync(new Map(), []);
+  assert.equal(monitor.candidates.size, 0);
 });
 
 test('a new Claude file is discovered and watched through completion without modifying its content', async t=>{
@@ -289,4 +329,114 @@ test('a superseded initial scan cannot repopulate the old mtime cache',async t=>
   await initial;
   assert.equal(monitor.mtimes.size,0);
   assert.equal(monitor.events.size,0);
+});
+
+test('changing hidden workspace folders revokes old reads, timers and watches until the next refresh', async t => {
+  const { create, cwd, append, key, file } = setup(t);
+  const list = create(), monitor = list.activity;
+  await list.refresh();
+  assert.equal(monitor.watchers.size, 1);
+  const previous = list.find(key), completions = [];
+  monitor.onCompleted = (...args) => completions.push(args);
+  append('task_started');
+  await monitor.inspect(file, previous);
+  assert.equal(monitor.get(key).state, 'running');
+  monitor.changed(file, 'change');
+  monitor.discover(50);
+  const blocked = Promise.withResolvers();
+  const prior = list.providers.codex.list;
+  list.providers.codex.list = () => blocked.promise;
+  const staleRefresh = list.refresh();
+  append('task_complete');
+  const staleRead = monitor.inspect(file, previous);
+  list.workspaceRoots = () => [path.join(cwd, 'other')];
+  list.workspaceChanged();
+  for (const part of ['files','watchers','pending','running','events','mtimes','changedKeys']) {
+    assert.equal(monitor[part].size, 0, part);
+  }
+  assert.equal(monitor.discovery, undefined);
+  assert.equal(monitor.tick, undefined);
+  blocked.resolve([previous]);
+  await staleRefresh;
+  assert.equal(await staleRead, undefined);
+  append('task_complete');
+  await wait(360);
+  assert.equal(list.find(key), undefined);
+  assert.equal(monitor.events.size, 0);
+  assert.deepEqual(completions, []);
+  list.providers.codex.list = prior;
+  await list.handle({ action:'focus' });
+  assert.equal(monitor.files.size, 0);
+  await list.refresh('all');
+  assert.equal(monitor.watchers.size, 1);
+  assert.ok(monitor.tick);
+  const narrowed = list.refresh('workspace');
+  assert.equal(monitor.watchers.size, 0);
+  await narrowed;
+  assert.equal(monitor.files.size, 0);
+});
+
+test('an activity reset detaches the monitor, forgets completions and keeps the caller in charge of storage', async t => {
+  const { create, memory, key, cwd } = setup(t);
+  const list = create(), monitor = list.activity;
+  await list.refresh();
+  assert.equal(monitor.lastCompletion.size, 1);
+  const since = Date.now(), saved = [...memory];
+  monitor.reset(since);
+  assert.equal(monitor.watchers.size, 0);
+  assert.equal(monitor.lastCompletion.size, 0);
+  assert.equal(monitor.since, since);
+  assert.deepEqual([...memory], saved);
+  await monitor.sync(list.maps, [cwd]);
+  assert.equal(monitor.get(key), undefined);
+  assert.equal(monitor.watchers.size, 1);
+});
+
+test('running fallback skips unchanged transcript tails but catches an append with the same mtime', async t => {
+  const { create, file, key, append } = setup(t);
+  const list = create(), monitor = list.activity;
+  monitor.watchDir = () => ({ on(){}, close(){} });
+  const stamp = Math.floor(Date.now() / 1000);
+  append('task_started');
+  fs.utimesSync(file, stamp, stamp);
+  await list.refresh();
+  assert.equal(monitor.get(key).state, 'running');
+  const inspect = t.mock.method(monitor, 'inspect');
+  const inspectChanged = t.mock.method(monitor, 'inspectChanged');
+  async function fallback() {
+    const index = inspectChanged.mock.callCount();
+    monitor.check();
+    await eventually(() => inspectChanged.mock.callCount() > index);
+    await inspectChanged.mock.calls[index].result;
+  }
+  await fallback();
+  assert.equal(inspect.mock.callCount(), 0);
+  append('task_complete');
+  fs.utimesSync(file, stamp, stamp);
+  await fallback();
+  assert.equal(monitor.get(key).state, 'unread');
+  await list.refresh();
+  assert.equal(inspect.mock.callCount(), 1);
+});
+
+test('a moved session directory is watched again and stale watcher callbacks are ignored', async t => {
+  const { create, cwd } = setup(t);
+  const list = create(), monitor = list.activity;
+  const callbacks = [];
+  monitor.watchDir = (dir, options, callback) => {
+    callbacks.push(callback);
+    return { on(){}, close(){} };
+  };
+  await list.refresh();
+  callbacks[0]('rename', path.basename(cwd));
+  assert.equal(monitor.watchers.size, 0);
+  monitor.check();
+  assert.equal(callbacks.length, 2);
+  assert.ok(monitor.discovery);
+  callbacks[0]('rename', path.basename(cwd));
+  callbacks[0]('change', 'rollout-old.jsonl');
+  assert.equal(monitor.watchers.size, 1);
+  assert.equal(monitor.candidates.size, 0);
+  callbacks[1]('change', 'rollout-new.jsonl');
+  assert.equal(monitor.candidates.size, 1);
 });

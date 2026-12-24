@@ -1,6 +1,7 @@
 'use strict';
 
 const { names, pinKey, readPins, sessionMap, titleProblem, visibleRows, activityFields } = require('./model');
+const { t } = require('./i18n');
 
 class SessionList {
   constructor({ providers, store, workspaceRoots, send, askTitle, launcher, warn, activity }) {
@@ -14,7 +15,7 @@ class SessionList {
     this.warn = warn;
     this.scope = 'workspace';
     this.maps = new Map();
-    this.errors = new Map();
+    this.errors = new Set();
     this.pending = new Set();
     this.pins = readPins(store);
     this.generation = 0;
@@ -29,7 +30,7 @@ class SessionList {
       scope: this.scope,
       items: visibleRows(this.maps, this.pins, this.activity),
       loading: [...this.pending],
-      problems: [...this.errors.values()],
+      problems: [...this.errors].map(source => t('hostListFailed', { provider: names[source] })),
       noFolder: this.scope === 'workspace' && !this.workspaceRoots().length
     });
   }
@@ -51,9 +52,13 @@ class SessionList {
       return;
     }
     if (this.scope === scope && this.pending.size) return;
-    if (this.scope !== scope) this.maps.clear();
+    if (this.scope !== scope) {
+      this.activity?.detach?.();
+      this.maps.clear();
+    }
     this.scope = scope;
     this.needsRefresh = false;
+    this.refreshQueued = false;
     const generation = ++this.generation;
     const roots = this.workspaceRoots();
     const all = scope === 'all';
@@ -68,8 +73,7 @@ class SessionList {
       } catch (error) {
         if (generation !== this.generation) return;
         this.maps.delete(source);
-        const summary = source === 'claude' ? 'Claude Agent SDK' : 'Codex CLI';
-        this.errors.set(source, names[source] + ' 목록을 가져오지 못했습니다. ' + summary + ' 설치 상태를 확인하세요.');
+        this.errors.add(source);
       } finally {
         if (generation === this.generation) {
           this.pending.delete(source);
@@ -78,15 +82,36 @@ class SessionList {
         }
       }
     }));
-    if (generation === this.generation) await this.activity?.sync(this.maps, roots);
+    if (generation !== this.generation) return;
+    if (this.refreshQueued) return this.refresh();
+    await this.activity?.sync(this.maps, roots);
+  }
+
+  async reset() {
+    await this.writingPins.catch(() => {});
+    const since = Date.now();
+    this.scope = 'workspace';
+    this.deferredScope = undefined;
+    this.pins.clear();
+    this.activity?.reset(since);
+    this.invalidate();
+    return since;
   }
 
   workspaceChanged() {
+    this.activity?.detach?.();
+    this.invalidate();
+  }
+
+  invalidate() {
     ++this.generation;
     this.maps.clear();
     this.pending.clear();
+    this.errors.clear();
+    this.refreshQueued = false;
+    this.needsRefresh = false;
     this.updated = 0;
-    this.publish();
+    if (!this.disposed) this.publish();
   }
 
   find(key) {
@@ -102,6 +127,7 @@ class SessionList {
       if (pins.has(key)) pins.delete(key);
       else pins.add(key);
       await this.store.update(pinKey, [...pins]);
+      if (this.disposed) return;
       this.pins = pins;
       this.publish();
     });
@@ -109,15 +135,16 @@ class SessionList {
   }
 
   async rename(item) {
+    if (item.readOnly) return this.warn(t('hostRenameNeedsSdk'));
     if (this.editing) return;
     if (this.pending.has(item.provider)) {
-      return this.warn('이 목록을 새로 고치는 중입니다. 잠시 후 제목을 변경해 주세요.');
+      return this.warn(t('hostListBusy'));
     }
     this.editing = true;
     try {
       const input = await this.askTitle({
-        title: names[item.provider] + ' 세션 제목 변경',
-        prompt: '원래 대화에 저장할 제목을 입력하세요.',
+        title: t('hostRenameTitle', { provider: names[item.provider] }),
+        prompt: t('hostRenamePrompt'),
         value: item.title,
         validateInput: titleProblem
       });
@@ -139,7 +166,11 @@ class SessionList {
   async handle(message) {
     if (!message || this.disposed) return;
     const { action, key } = message;
-    if ((action === 'ready' || action === 'focus') && this.needsRefresh) return this.refresh();
+    if ((action === 'ready' || action === 'focus') && this.needsRefresh) {
+      if (!this.pending.size) return this.refresh();
+      this.refreshQueued = true;
+      return this.publish();
+    }
     if (action === 'ready') {
       if (this.pending.size || this.editing || Date.now() - this.updated < 15_000) return this.publish();
       return this.refresh();
@@ -153,7 +184,7 @@ class SessionList {
     if (action === 'new') return this.launcher.choose();
     if (typeof key !== 'string' || !['pin', 'rename', 'open', 'beside'].includes(action)) return;
     const item = this.find(key);
-    if (!item) return this.warn('세션 목록을 새로 고친 후 다시 선택하세요.');
+    if (!item) return this.warn(t('hostStaleSession'));
     if (action === 'pin') return this.pin(key);
     if (action === 'rename') return this.rename(item);
     const displayed = this.activity?.get(key);
@@ -162,14 +193,15 @@ class SessionList {
       try {
         await this.activity.acknowledge(key, displayed);
       } catch {
-        this.warn('세션을 열었지만 확인 상태를 저장하지 못했습니다.');
+        this.warn(t('hostReadFailed'));
       }
     }
   }
 
   dispose() {
-    ++this.generation;
     this.disposed = true;
+    this.invalidate();
+    this.pins.clear();
     this.activity?.dispose();
     for (const provider of Object.values(this.providers)) provider.dispose();
   }

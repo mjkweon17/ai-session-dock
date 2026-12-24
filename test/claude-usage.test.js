@@ -76,6 +76,45 @@ function mock(account, response) {
   }`;
 }
 
+test('Claude Ultra keeps the general and Fable quotas separate when no five-hour limit applies', async t => {
+  const account = { email: 'demo@example.org', subscriptionType: 'Claude Ultra', organization: 'private' };
+  const { client } = fixture(t, mock(account, `return {rate_limits:{
+    five_hour:null,
+    seven_day:{utilization:30,resets_at:'2030-01-01T00:00:00Z'},
+    model_scoped:[{display_name:'Fable',utilization:60.5,resets_at:'2030-01-02T00:00:00Z',private:'omit'}]
+  }}`));
+  assert.deepEqual(await client.read(), { email: account.email, plan: 'Ultra', windows: [
+    { minutes:10080, usedPercent:30, resetsAt:1893456000 },
+    { minutes:10080, model:'Fable', usedPercent:60.5, resetsAt:1893542400 }
+  ] });
+});
+
+test('Claude filters malformed and duplicate model windows without losing general limits', async t => {
+  const { client } = fixture(t, mock({ subscriptionType:'Max 5x' }, `return {rate_limits:{
+    five_hour:{utilization:0},seven_day:{utilization:20},
+    model_scoped:[
+      null, {utilization:5}, {display_name:'<bad>',utilization:5},
+      {display_name:'Fable',utilization:-1}, {display_name:' Fable ',utilization:100},
+      {display_name:'fable',utilization:90},
+      {display_name:'Other',utilization:null,resets_at:'2030-01-01T00:00:00Z'}
+    ]
+  }}`));
+  assert.deepEqual(await client.read(), { email:null, plan:'Max 5x', windows:[
+    { minutes:300, usedPercent:0, resetsAt:null },
+    { minutes:10080, usedPercent:20, resetsAt:null },
+    { minutes:10080, model:'Fable', usedPercent:100, resetsAt:null },
+    { minutes:10080, model:'Other', usedPercent:null, resetsAt:1893456000 }
+  ] });
+});
+
+test('Claude omits unknown model limits and unsafe plan labels without inventing a Fable limit', async t => {
+  const { client } = fixture(t, mock({ subscriptionType:'Claude <private>' },
+    'return {rate_limits:{seven_day:{utilization:20},model_scoped:{display_name:"Fable",utilization:3}}}'));
+  assert.deepEqual(await client.read(), { email:null, windows:[{minutes:10080,usedPercent:20,resetsAt:null}] });
+  const empty = fixture(t, mock({ subscriptionType:'Claude Ultra' }, 'return {rate_limits:{model_scoped:[]}}'));
+  assert.deepEqual(await empty.client.read(), { email:null, plan:'Ultra', windows:[], reason:'unavailable' });
+});
+
 test('Claude preserves weekly-only and partial windows without guessing missing values',async t=>{
   const {client}=fixture(t,mock({},`return {rate_limits:{five_hour:null,seven_day:{utilization:52,resets_at:'unknown'}}}`));
   assert.deepEqual(await client.read(),{email:null,windows:[{minutes:10080,usedPercent:52,resetsAt:null}]});
@@ -104,4 +143,55 @@ test('Claude timeouts and disposal cancel stuck queries', async t=>{
   client.dispose();
   assert.deepEqual(await pending,expected);
   assert.deepEqual(await client.read(),expected);
+});
+
+test('a successful usage reply cannot leave a worker alive with a dangling SDK handle', { timeout: 5000 }, async t => {
+  const { client } = fixture(t, `
+    export function query() { return {
+      accountInfo: async () => ({}),
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({rate_limits:{five_hour:{utilization:8}}}),
+      close() { setInterval(()=>{}, 60_000); }
+    }; }
+  `);
+  const exit = Promise.withResolvers();
+  function observe(worker) {
+    worker.once('message', reply => {
+      if (reply?.windows?.[0]?.usedPercent !== 8) return;
+      t.after(() => worker.terminate());
+      worker.once('exit', exit.resolve);
+    });
+  }
+  process.on('worker', observe);
+  t.after(() => process.off('worker', observe));
+  assert.equal((await client.read()).windows[0].usedPercent, 8);
+  await exit.promise;
+});
+
+test('cancelling a stuck account lookup closes its query and a new check runs independently', async t => {
+  const { client, home } = fixture(t, `
+    import { existsSync, writeFileSync } from 'node:fs';
+    export function query() {
+      const marker = process.env.HOME + '/reading';
+      const first = !existsSync(marker);
+      return {
+        async accountInfo() {
+          if (!first) return {email:'next@example.org'};
+          writeFileSync(marker,'');
+          await new Promise(()=>{});
+        },
+        close() { if (first) writeFileSync(process.env.HOME+'/cancelled',''); }
+      };
+    }
+  `);
+  const started = path.join(home,'reading');
+  const closed = path.join(home,'cancelled');
+  const pending = client.read();
+  for (let i=0; i<200 && !existsSync(started); i++) await wait(10);
+  assert.ok(existsSync(started));
+  client.cancel();
+  const next = client.read();
+  assert.deepEqual(await pending, {email:null,windows:[],reason:'unavailable'});
+  assert.equal((await next).email,'next@example.org');
+  for (let i=0; i<200 && !existsSync(closed); i++) await wait(10);
+  assert.ok(existsSync(closed));
 });

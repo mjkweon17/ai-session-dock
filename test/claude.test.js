@@ -1,5 +1,7 @@
 'use strict';
 
+require('../src/i18n').setLanguage('ko');
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
@@ -9,9 +11,9 @@ const { homedir } = require('node:os');
 const { createClaudeProvider } = require('../src/claude');
 
 const cache = '.vscode-server/data/agent-host/sdk-cache/claude';
-const relativeSdk = 'linux-x64/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs';
+const relativeSdk = process.platform + '-' + process.arch + '/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs';
 
-function fixture(t, sdkPath) {
+function fixture(t, sdkPath, timeoutMs) {
   const home = fs.mkdtempSync(path.join(__dirname, 'claude-fixture-'));
   const config = path.join(home, 'custom-config');
   const project = path.join(home, 'demo project');
@@ -19,7 +21,7 @@ function fixture(t, sdkPath) {
   fs.mkdirSync(config);
   fs.writeFileSync(path.join(config, 'settings.json'), '{}');
   const env = { HOME: home, CLAUDE_CONFIG_DIR: config };
-  const client = createClaudeProvider({ env, sdkPath });
+  const client = createClaudeProvider({ env, sdkPath, timeoutMs });
   t.after(async () => {
     await client.dispose();
     fs.rmSync(home, { recursive: true, force: true });
@@ -82,11 +84,27 @@ test('rename verifies the title saved by the SDK and fails on missing sessions',
   await assert.rejects(client.rename(row, '    '), /제목/);
 });
 
-test('when no SDK exists it reports an error and does not download anything', async t => {
-  const { client } = fixture(t);
-  await assert.rejects(client.list({ all: true }), /Claude Agent SDK/);
+test('a host with no SDK can list local Claude sessions without modifying transcripts', async t => {
+  const { client, project, config } = fixture(t);
+  assert.deepEqual(await client.list({all:true}), []);
+  const id = transcript(config, project, 'claude-vscode');
+  transcript(config, project, 'sdk-cli');
+  const [row, ...other] = await client.list({ roots:[project] });
+  assert.equal(row.id,id);
+  assert.equal(row.title,'test metadata');
+  assert.equal(row.readOnly,true);
+  assert.deepEqual(other,[]);
+  const original=fs.readFileSync(row.activityPath);
+  await assert.rejects(client.rename(row,'edit'), /Claude Agent SDK/);
+  assert.deepEqual(fs.readFileSync(row.activityPath),original);
   await client.dispose();
   await assert.rejects(client.list({ all: true }), /종료/);
+});
+
+test('invalid explicit SDK paths do not silently select another SDK or transcript source',async t=>{
+  const { client, project, config } = fixture(t, 'relative/sdk.mjs');
+  transcript(config,project,'claude-vscode');
+  await assert.rejects(client.list({all:true}),/Claude Agent SDK/);
 });
 
 function cachedSdk() {
@@ -134,3 +152,52 @@ test('real cached Claude SDK lists and renames isolated synthetic transcripts wi
     assert.equal(renamed.id, id);
     assert.equal(process.env.NoDefaultCurrentDirectoryInExePath, initial);
   });
+
+test('a hung SDK releases queued metadata requests and the next list starts a fresh worker', { timeout: 5000 }, async t => {
+  const { home, client } = fixture(t, undefined, 600);
+  const injected = '0.3.111';
+  writeModule(home, injected, `
+    export function listSessions(){ return new Promise(() => {}); }
+    export function getSessionInfo(){}
+    export function renameSession(){}
+  `);
+  const hung = client.list({ all:true });
+  const queued = client.list({ all:true });
+  await Promise.all([hung, queued].map(request => assert.rejects(request, { key:'claudeWorker' })));
+  writeModule(home, injected, `
+    export function listSessions(){ return []; }
+    export function getSessionInfo(){}
+    export function renameSession(){}
+  `);
+  assert.deepEqual(await client.list({ all:true }), []);
+});
+
+test('one malformed SDK row does not hide valid sessions and a preview can fall back safely', async t => {
+  const { home, client } = fixture(t);
+  const id = randomUUID(), empty = randomUUID();
+  writeModule(home, '0.3.111', `
+    export function listSessions() { return [
+      null, {sessionId:['${id}'],customTitle:'invalid'},
+      {sessionId:'${id}',customTitle:42, summary:{},firstPrompt:'  valid  title  ',lastModified:2},
+      {sessionId:'${empty}',firstPrompt:{},lastModified:1}
+    ]; }
+    export function getSessionInfo(){}
+    export function renameSession(){}
+  `);
+  const rows = await client.list({ all:true });
+  assert.deepEqual(rows.map(item=>item.title), ['valid title', 'Claude Code']);
+});
+
+test('queued lists each receive a full SDK timeout after the previous response', {timeout:5000}, async t=>{
+  const {home, client} = fixture(t, undefined, 1100);
+  writeModule(home, '0.3.111', `
+    export async function listSessions(){
+      await new Promise(resolve=>setTimeout(resolve,640));
+      return [];
+    }
+    export function getSessionInfo(){}
+    export function renameSession(){}
+  `);
+  const results = await Promise.all([client.list({all:true}),client.list({all:true})]);
+  assert.deepEqual(results,[[],[]]);
+});

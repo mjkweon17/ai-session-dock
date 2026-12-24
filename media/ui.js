@@ -4,14 +4,32 @@
   const $ = selector => document.querySelector(selector);
   const scope = $('#scope'), search = $('#search'), clear = $('#clear');
   const main = $('main'), groups = $('#groups'), menu = $('#menu');
+  const modifier = /^Mac/i.test(navigator.userAgentData?.platform || navigator.platform) ? '⌘' : 'Ctrl+';
+  search.title = t('listSearchShortcuts', { modifier, help: search.title });
+  $('[data-command=beside] span').textContent = modifier + 'Enter';
   const filters = [...document.querySelectorAll('nav button')];
   const stateButtons = [...document.querySelectorAll('#states button')];
-  const stateEmpty = { open: '열린 탭이 없습니다.', running: '작업 중인 세션이 없습니다.', unread: '미확인 응답이 없습니다.' };
+  const stateEmpty = { open: t('listNoOpen'), running: t('listNoRunning'), unread: t('listNoUnread') };
+  const badges = {
+    running: { label: t('listRunning'), tip: t('listRunningTip') },
+    waiting: { label: t('listWaiting'), tip: t('listWaitingTip') },
+    unread: { label: t('listUnread'), tip: t('listUnreadTip') }
+  };
   const providers = { codex: 'Codex', claude: 'Claude Code' };
-  const sections = ['즐겨찾기', '오늘', '어제', '지난 7일', '지난 30일', '이전'];
+  const sections = [
+    { id: 'favorites', label: t('listFavorites') }, { id: 'today', label: t('listToday') },
+    { id: 'yesterday', label: t('listYesterday') }, { id: 'week', label: t('listWeek') },
+    { id: 'month', label: t('listMonth') }, { id: 'older', label: t('listOlder') }
+  ];
   const step = 60;
   const saved = api.getState();
-  const collapsed = new Set((saved?.collapsed || []).map(name => name === '고정됨' ? sections[0] : name));
+  let revision = saved?.revision ?? 0;
+  // Earlier versions persisted Korean headings. Keep their state when switching languages.
+  const legacyGroups = new Map([
+    ['고정됨', 'favorites'], ['즐겨찾기', 'favorites'], ['오늘', 'today'], ['어제', 'yesterday'],
+    ['지난 7일', 'week'], ['지난 30일', 'month'], ['이전', 'older']
+  ]);
+  const collapsed = new Set((saved?.collapsed || []).map(name => legacyGroups.get(name) || name));
   const filteredCollapsed = new Set();
   let openOnly = saved?.openOnly === true || saved?.stateFilter === 'open';
   let stateFilter = ['running', 'unread'].includes(saved?.stateFilter) ? saved.stateFilter : '';
@@ -21,10 +39,11 @@
   let data = { items: [], loading: ['codex', 'claude'], problems: [], scope: 'workspace' };
   let menuRow, limits = new Map();
   const post = (action, key) => api.postMessage({ action, key });
-  const save = () => api.setState({ filter, openOnly, stateFilter, collapsed: [...collapsed] });
+  const save = () => api.setState({ revision, filter, openOnly, stateFilter, collapsed: [...collapsed] });
   const isFiltering = () => Boolean(openOnly || stateFilter || search.value.trim());
-  const matchesState = (item, open) => (!openOnly || open) && (!stateFilter || item.activity === stateFilter);
-  const favoriteLabel = pinned => pinned ? '즐겨찾기 해제' : '즐겨찾기 추가';
+  const groupState = item => item.activity === 'waiting' ? 'running' : item.activity;
+  const matchesState = (item, open) => (!openOnly || open) && (!stateFilter || groupState(item) === stateFilter);
+  const favoriteLabel = pinned => pinned ? t('listRemoveFavorite') : t('listAddFavorite');
   const openSession = (key, event) => post(event.ctrlKey || event.metaKey ? 'beside' : 'open', key);
 
   function el(tag, className, text) {
@@ -67,6 +86,7 @@
     closeMenu();
     menuRow = row;
     row.classList.add('selected');
+    $('[data-command=rename]').hidden = Boolean(byKey.get(row.dataset.key)?.readOnly);
     $('[data-command=pin]').textContent = favoriteLabel(row.dataset.pinned === 'true');
     menu.hidden = false;
     menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
@@ -85,7 +105,7 @@
     if (event.key === 'Tab') return closeMenu(true);
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
-    const buttons = [...menu.querySelectorAll('button')];
+    const buttons = [...menu.querySelectorAll('button:not([hidden])')];
     const index = buttons.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
     buttons[(index + buttons.length) % buttons.length].focus();
   };
@@ -96,7 +116,10 @@
 
   // Compare local calendar dates, including when the day has 23 or 25 hours.
   const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
-  const timeFormat = new Intl.DateTimeFormat('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  const timeFormat = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+  const dateFormat = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' });
+  const yearFormat = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+  const tooltipFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' });
   function section(item, today) {
     if (item.pinned) return 0;
     const age = today - item.calendarDay;
@@ -105,9 +128,8 @@
   function when(date, now) {
     const age = day(now) - day(date);
     if (age <= 0) return timeFormat.format(date);
-    if (age === 1) return '어제';
-    return (now.getFullYear() === date.getFullYear() ? '' : date.getFullYear() + '년 ') +
-      (date.getMonth() + 1) + '월 ' + date.getDate() + '일';
+    if (age === 1) return t('listYesterday');
+    return (now.getFullYear() === date.getFullYear() ? dateFormat : yearFormat).format(date);
   }
 
   function markTab(row) {
@@ -115,8 +137,8 @@
     const leaving = row.classList.contains('leaving');
     if (row.dataset.tab === state && !leaving) return;
     const open = row.firstElementChild;
-    const tab = state === 'active' ? '현재 탭' : state === 'open' ? '열린 탭' : '';
-    const note = [tab, leaving && '상태가 바뀌어 마우스가 목록을 벗어나면 숨겨집니다.'].filter(Boolean).join(' · ');
+    const tab = state === 'active' ? t('listActiveTab') : state === 'open' ? t('listOpenTab') : '';
+    const note = [tab, leaving && t('listLeaving')].filter(Boolean).join(' · ');
     if (tab) row.dataset.tab = state;
     else delete row.dataset.tab;
     open.title = open.dataset.tooltip + (note ? ' · ' + note : '');
@@ -124,10 +146,10 @@
     else open.removeAttribute('aria-description');
   }
 
-  const byKey = new Map();
+  let byKey = new Map();
   const rowCache = new Map();
   const groupViews = new Map();
-  const countFormat = new Intl.NumberFormat('ko-KR');
+  const countFormat = new Intl.NumberFormat(locale);
 
   // The tool buttons, scrollbar and sidebar width can all change the space
   // available for a match. Observe only search results, never measure per row.
@@ -145,11 +167,22 @@
     rowCache.delete(key);
   }
 
-  function indexItem(item) {
-    const value = { ...item, searchTitle: item.title.normalize().toLowerCase(),
-      calendarDay: day(new Date(item.updatedAt)) };
-    byKey.set(value.key, value);
-    return value;
+  function indexItems(items) {
+    const next = new Map();
+    const indexed = items.map(item => {
+      const previous = byKey.get(item.key);
+      const same = previous && previous.title === item.title && previous.folder === item.folder &&
+        previous.provider === item.provider && previous.pinned === item.pinned &&
+        previous.updatedAt === item.updatedAt && previous.activity === item.activity &&
+        previous.readOnly === item.readOnly;
+      const value = same ? previous : {
+        ...item, searchTitle: item.title.normalize().toLowerCase(), calendarDay: day(new Date(item.updatedAt))
+      };
+      next.set(item.key, value);
+      return value;
+    });
+    byKey = next;
+    return indexed;
   }
 
   function createRow(key, provider) {
@@ -168,10 +201,10 @@
     open.onclick = event => openSession(key, event);
     const actions = el('div', 'row-tools');
     const pin = tool('pin', favoriteLabel(false), () => post('pin', key));
+    const edit = tool('edit', t('listRename'), () => post('rename', key));
     actions.append(
-      pin,
-      tool('edit', '제목 변경 (F2)', () => post('rename', key)),
-      tool('more', '세션 작업', e => {
+      pin, edit,
+      tool('more', t('listActions'), e => {
         const rect = e.currentTarget.getBoundingClientRect();
         showMenu(row, rect.right - 175, rect.bottom);
       })
@@ -182,7 +215,7 @@
       showMenu(row, event.clientX || rect.left, event.clientY || rect.bottom);
     };
     row.append(open, actions);
-    return { row, open, title, meta, folder, time, pin };
+    return { row, open, title, meta, folder, time, pin, edit };
   }
 
   function setText(node, value) {
@@ -213,6 +246,7 @@
       view.item = item;
       view.today = today;
       row.dataset.pinned = String(item.pinned);
+      view.edit.hidden = Boolean(item.readOnly);
       pin.title = favoriteLabel(item.pinned);
       pin.setAttribute('aria-label', pin.title);
       pin.setAttribute('aria-pressed', String(item.pinned));
@@ -220,22 +254,23 @@
       const date = item.updatedAt ? new Date(item.updatedAt) : null;
       const timestamp = date ? when(date, now) : '';
       setText(time, timestamp);
-      const status = item.activity === 'running' ? '작업 중' : item.activity === 'unread' ? '완료' : '';
-      if (status) {
+      const badge = badges[item.activity];
+      if (badge) {
         if (!view.badge) {
           view.badge = el('span', 'status');
           meta.append(view.badge);
         }
         view.badge.className = 'status ' + item.activity;
-        setText(view.badge, status);
-        view.badge.title = item.activity === 'unread' ? '새 응답이 도착했습니다. 세션을 열면 표시가 사라집니다.' : '응답을 작성하거나 도구를 실행 중입니다.';
+        setText(view.badge, badge.label);
+        view.badge.title = badge.tip;
       } else if (view.badge) {
         view.badge.remove();
         view.badge = null;
       }
       const label = providers[item.provider] + ' · ' + item.title + '\n' + item.folder;
-      open.setAttribute('aria-label', [label, item.pinned && '즐겨찾기', timestamp, status === '완료' ? '완료, 미확인' : status].filter(Boolean).join(' '));
-      open.dataset.tooltip = label + (date ? ' · ' + date.toLocaleString('ko-KR') : '');
+      open.setAttribute('aria-label', [label, item.pinned && t('listFavorite'), timestamp, item.activity === 'unread' ? t('listUnreadDescription') : badge?.label].filter(Boolean).join(' '));
+      open.dataset.tooltip = label + (date ? ' · ' + tooltipFormat.format(date) : '');
+      if (item.readOnly && !data.private) open.dataset.tooltip += ' · ' + t('listReadOnly');
       open.title = open.dataset.tooltip;
       delete row.dataset.tab;
       open.removeAttribute('aria-description');
@@ -257,7 +292,7 @@
   }
 
   function createGroup(index) {
-    const name = sections[index];
+    const { id, label } = sections[index];
     const heading = el('button', 'group');
     heading.append(icon('arrow'));
     if (index === 0) {
@@ -266,20 +301,20 @@
       heading.append(star);
     }
     const count = el('span', '');
-    heading.append(name, count);
+    heading.append(label, count);
     const entries = el('div', 'entries');
     const more = el('button', 'load-more');
     heading.onclick = () => {
       entries.hidden = !entries.hidden;
       heading.setAttribute('aria-expanded', String(!entries.hidden));
       const target = isFiltering() ? filteredCollapsed : collapsed;
-      if (entries.hidden) target.add(name);
-      else target.delete(name);
+      if (entries.hidden) target.add(id);
+      else target.delete(id);
       if (target === collapsed) save();
     };
     more.onclick = () => {
-      const limit = limits.get(name) || step;
-      limits.set(name, limit + step);
+      const limit = limits.get(id) || step;
+      limits.set(id, limit + step);
       render(false, pendingOrder);
       entries.children[limit]?.querySelector('.open')?.focus({ preventScroll: true });
     };
@@ -343,7 +378,8 @@
       const open = tabs.has(item.key);
       if (selected) {
         if (open) states.open++;
-        if ((!openOnly || open) && (item.activity === 'running' || item.activity === 'unread')) states[item.activity]++;
+        const state = groupState(item);
+        if ((!openOnly || open) && (state === 'running' || state === 'unread')) states[state]++;
       }
       if (!matchesState(item, open)) continue;
       counts.all++;
@@ -364,25 +400,25 @@
     const content = [];
     displayed = layoutFor(buckets, automatic);
     displayed.forEach((items, index) => {
-      const name = sections[index];
-      let view = groupViews.get(name);
+      const { id } = sections[index];
+      let view = groupViews.get(id);
       if (!items.length) {
         if (view) view.entries.replaceChildren();
         return;
       }
       if (!view) {
         view = createGroup(index);
-        groupViews.set(name, view);
+        groupViews.set(id, view);
       }
       const { heading, count, entries, more } = view;
-      const expanded = !(isFiltering() ? filteredCollapsed : collapsed).has(name);
+      const expanded = !(isFiltering() ? filteredCollapsed : collapsed).has(id);
       heading.setAttribute('aria-expanded', String(expanded));
       setText(count, countFormat.format(items.length));
       entries.hidden = !expanded;
-      const limit = limits.get(name) || step;
+      const limit = limits.get(id) || step;
       const rows = items.slice(0, limit).map(item => rowFor(item, now, today, query, titleWidth));
       if (items.length > limit) {
-        setText(more, '더 보기 (' + countFormat.format(items.length - limit) + ')');
+        setText(more, t('listMore', { count: countFormat.format(items.length - limit) }));
         rows.push(more);
       }
       reconcile(entries, rows);
@@ -403,17 +439,20 @@
       const pending = loading && (filter === 'all' || data.loading.includes(filter));
       const hasState = openOnly || stateFilter;
       const filtered = query || filter !== 'all' || hasState;
-      $('#empty p').textContent = pending ? '세션을 불러오는 중…'
+      const missing = data.providers?.length === 0;
+      $('#empty p').textContent = missing ? t('listNoProviders')
+        : pending ? t('listLoading')
         : openOnly && stateFilter ? (stateFilter === 'running'
-          ? '열린 탭 중 작업 중인 세션이 없습니다.' : '열린 탭에 미확인 응답이 없습니다.')
+          ? t('listNoOpenRunning') : t('listNoOpenUnread'))
         : hasState && !query && filter === 'all' ? stateEmpty[stateFilter || 'open']
-        : filtered ? '조건에 맞는 세션이 없습니다.'
-        : data.noFolder ? '열린 작업 폴더가 없습니다.' : '표시할 세션이 없습니다.';
+        : filtered ? t('listNoMatch')
+        : data.noFolder ? t('listNoFolder') : t('listEmpty');
       const action = $('#empty button');
-      action.hidden = pending || (!filtered && scope.value === 'all');
-      action.textContent = hasState ? '상태 필터 해제' : filtered ? '검색 및 필터 초기화' : '모든 프로젝트 보기';
+      action.hidden = !missing && (pending || (!filtered && scope.value === 'all'));
+      action.textContent = missing ? t('listSetup') : hasState ? t('listClearStatus') : filtered ? t('listClearFilters') : t('listShowAll');
       action.onclick = () => {
-        if (hasState) selectState('');
+        if (missing) post('setup');
+        else if (hasState) selectState('');
         else if (filtered) { filter = 'all'; search.value = ''; save(); refilter(); }
         else { scope.value = 'all'; scope.onchange(); }
       };
@@ -469,7 +508,7 @@
       if (target && !event.repeat) openSession(target.dataset.key, event);
     } else if (key === 'F2' && row) {
       closeMenu(true);
-      post('rename', row.dataset.key);
+      if (!data.private) post('rename', row.dataset.key);
     } else if (row && !menuRow && ['ArrowDown', 'ArrowUp'].includes(key)) {
       const next = row.nextElementSibling;
       if (key === 'ArrowDown' && next?.matches('.load-more')) {
@@ -534,14 +573,42 @@
       }
       return;
     }
-    const reset = message.scope !== data.scope;
+    const cleared = message.revision && message.revision !== revision;
+    const maskChanged = !!message.private !== !!data.private;
+    if (cleared || maskChanged) {
+      closeMenu();
+      search.value = '';
+      clear.hidden = true;
+      filteredCollapsed.clear();
+      limits.clear();
+      for (const key of rowCache.keys()) forgetRow(key);
+    }
+    if (cleared) {
+      revision = message.revision;
+      filter = 'all';
+      openOnly = false;
+      stateFilter = '';
+      collapsed.clear();
+      save();
+    }
+    $('#privacy').hidden = !message.private;
+    const reset = cleared || maskChanged || message.scope !== data.scope;
+    const available = message.providers || Object.keys(providers);
+    if (!available.includes(filter)) filter = 'all';
+    for (const button of filters) {
+      button.hidden = button.dataset.provider !== 'all' && !available.includes(button.dataset.provider);
+    }
+    $('nav').hidden = !available.length;
+    $('#new').disabled = !available.length;
+    $('#new').title = available.length
+      ? t('listStart', { providers: available.map(key => providers[key]).join(t('listOr')) })
+      : t('listInstall');
     if (reset || !message.items.length) initialLoad = true;
-    byKey.clear();
-    data = { ...message, items: message.items.map(indexItem) };
+    data = { ...message, items: indexItems(message.items) };
     for (const key of rowCache.keys()) if (!byKey.has(key)) forgetRow(key);
     scope.value = data.scope;
     const loading = data.loading.map(p => providers[p]).join(', ');
-    setText($('#progress'), loading ? loading + ' 불러오는 중' : '');
+    setText($('#progress'), loading ? t('listLoadingFrom', { providers: loading }) : '');
     $('#alerts').replaceChildren(...data.problems.map(text => el('p', '', text)));
     render(reset, !reset && !initialLoad);
     if (!data.loading.length) initialLoad = false;

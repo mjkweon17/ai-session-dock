@@ -19,8 +19,101 @@ function fixture(t, alternate = false) {
       timestamp: new Date(ms).toISOString(), type: 'event_msg', payload: { type, turn_id: 'test-1', ...props }
     }) + '\n');
   };
-  return { file, session, append, read: () => readCodexActivity(session) };
+  const response = (ms, payload) => fs.appendFileSync(file, JSON.stringify({
+    timestamp: new Date(ms).toISOString(), type: 'response_item', payload
+  }) + '\n');
+  return { file, session, append, response, read: previous => readCodexActivity(session, previous) };
 }
+
+const question = call_id => ({ type: 'function_call', name: 'request_user_input_async',
+  call_id, status: 'completed', arguments: '{"questions":[{"title":"private question"}]}' });
+const accepted = call_id => ({ type: 'function_call_output', call_id, output: '{"accepted":true}' });
+function reply(call_id) {
+  const questionItemId = JSON.stringify(['request_user_input_async',call_id,0]);
+  const answers = JSON.stringify([{ questionItemId, answer: 'private answer' }]);
+  return '<send_user_message_question_reply>\n' + answers + '\n</send_user_message_question_reply>';
+}
+
+test('Codex async questions wait through acceptance and parallel work, until the matching user reply', async t => {
+  const { read, append, response } = fixture(t);
+  const now = Date.now() - 1000;
+  append('task_started', now);
+  append('item_completed', now+1, { item: { type:'AgentMessage', id:'a', delivery:'async', questions:[{}] } });
+  assert.equal((await read()).state, 'waiting');
+  response(now+2, question('a'));
+  response(now+3, accepted('a'));
+  append('item_completed', now+4, { item: { type:'Reasoning' } });
+  response(now+5, { type:'message', role:'assistant', content:[{ type:'output_text',text:reply('a') }] });
+  append('user_message', now+6, { message: reply('other') });
+  const pending = await read();
+  assert.equal(pending.state, 'waiting');
+  assert.deepEqual([...pending.pending.keys()], ['a']);
+  assert.ok(!JSON.stringify(pending).includes('private'));
+  response(now+7, question('b'));
+  response(now+8, accepted('b'));
+  response(now+9, { type:'message', role:'user', content:[{ type:'input_text',text:reply('a') }] });
+  assert.deepEqual([...(await read()).pending.keys()], ['b']);
+  append('user_message', now+10, { message: reply('b') });
+  assert.deepEqual(await read(), { state:'running', at:now+10, turnId:'test-1' });
+  append('task_complete', now+11);
+  assert.equal((await read()).state, 'completed');
+});
+
+test('Codex keeps unresolved question IDs when progress exceeds the tail window', async t => {
+  const { read, append, response } = fixture(t);
+  const now = Date.now() - 500;
+  append('task_started', now);
+  response(now+1, question('a'));
+  response(now+2, accepted('a'));
+  append('raw_response_completed', now+3, { ignored:'x'.repeat(32000) });
+  append('item_completed', now+4, { item:{ type:'CommandExecution' } });
+  const first = await read();
+  assert.equal(first.state, 'waiting');
+  append('raw_response_completed', now+5, { ignored:'x'.repeat(300000) });
+  append('item_completed', now+6, { item:{ type:'Reasoning' } });
+  const next = await read(first);
+  assert.equal(next.state, 'waiting');
+  append('item_completed', now+6, { item:{ type:'Reasoning' }, turn_id:'a-new-turn' });
+  assert.equal((await read(next)).state, 'running');
+});
+
+test('Codex resolves a cached question on an indirect UserMessage event after a long tool call', async t => {
+  const { read, append, response } = fixture(t);
+  const now = Date.now() - 500;
+  append('task_started', now);
+  response(now+1, question('a'));
+  const next = await read();
+  append('raw_response_completed', now+5, { ignored:'x'.repeat(300000) });
+  append('item_completed', now+7, { item:{ type:'UserMessage', content:[{type:'text',text:reply('a')}] } });
+  assert.equal((await read(next)).state, 'running');
+  assert.ok(next.pending.has('a'));
+});
+
+test('Codex blocking requests resolve on their output and abandoned questions do not leak into later turns', async t => {
+  const { read, append, response } = fixture(t);
+  const now = Date.now() - 1000;
+  response(now-STALE_RUN_MS, question('expired'));
+  assert.equal((await read()).state,'idle');
+  append('task_started', now);
+  response(now+1, { ...question('blocking'), name:'request_user_input' });
+  assert.equal((await read()).state,'waiting');
+  response(now+2, accepted('other'));
+  assert.equal((await read()).state,'waiting');
+  response(now+3, { type:'function_call_output', call_id:'blocking', output:'{}' });
+  assert.equal((await read()).state,'running');
+  response(now+4, question('a'));
+  response(now+5, { ...accepted('a'), output:'{"accepted":false}' });
+  assert.equal((await read()).state,'running');
+  response(now+6, question('b'));
+  const pending = await read();
+  append('turn_aborted', now+7);
+  assert.equal((await read(pending)).state,'idle');
+  append('task_started', now+8);
+  assert.equal((await read(pending)).state,'running');
+  response(now+9, question('c'));
+  append('task_complete', now+10);
+  assert.equal((await read()).state,'completed');
+});
 
 test('running through intermediate item completions until the matching task completes', async t => {
   const { read, append, session } = fixture(t);

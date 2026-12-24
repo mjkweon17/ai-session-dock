@@ -3,6 +3,12 @@
 const path = require('node:path');
 const { readFileSync } = require('node:fs');
 const { randomBytes } = require('node:crypto');
+const { getLanguage, messagesFor } = require('./i18n');
+
+function escapeHtml(text) {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
 
 // Use the installed providers' icons as images. Never embed their SVG markup in the document.
 function icon(provider, dir, file) {
@@ -14,8 +20,13 @@ function icon(provider, dir, file) {
   } catch { return ''; }
 }
 
-function page({ mediaPath, url, cspSource, codex, claude }) {
+function page({ mediaPath, url, cspSource, codex, claude, language = getLanguage() }) {
+  const messages = messagesFor(language);
+  const dynamic = Object.fromEntries(Object.entries(messages).filter(([key]) => /^(list|usage|mcp)[A-Z]/.test(key)));
   const values = {
+    lang: language === 'ko' ? 'ko' : 'en',
+    translations: JSON.stringify(dynamic).replaceAll('<', '\\u003c'),
+    i18n: url('i18n.js'),
     nonce: randomBytes(18).toString('hex'),
     cspSource,
     css: url('ui.css'),
@@ -26,7 +37,8 @@ function page({ mediaPath, url, cspSource, codex, claude }) {
     icons: icon('codex', codex, 'blossom-black.svg') + icon('claude', claude, 'claude-logo.svg')
   };
   return readFileSync(path.join(mediaPath, 'ui.html'), 'utf8')
-    .replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
+    .replace(/\{\{(t:)?(\w+)\}\}/g, (_, translated, key) =>
+      translated ? escapeHtml(messages[key]) : values[key]);
 }
 
 module.exports = { page };

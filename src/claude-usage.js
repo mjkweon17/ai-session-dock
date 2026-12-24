@@ -1,112 +1,101 @@
 'use strict';
 
 const { homedir } = require('node:os');
-const path = require('node:path');
-const { Worker, parentPort, workerData } = require('node:worker_threads');
-const { loadSdk } = require('./claude');
+const { createQueryRunner, serveQuery } = require('./claude-worker');
 
 const workerRole = 'ai-session-dock-claude-usage';
-const unavailable = (email = null, reason = 'unavailable') => ({ email, windows: [], reason });
+const unavailable = (identity = { email: null }, reason = 'unavailable') => ({ ...identity, windows: [], reason });
 
-function snapshot(email, response) {
-  if (response?.rate_limits_available === false) return unavailable(email, 'unsupported');
+function displayLabel(text) {
+  if (typeof text !== 'string') return;
+  const label = text.trim().replace(/ +/g, ' ');
+  if (/^[\p{L}\p{N}][\p{L}\p{N} .()+/-]{0,31}$/u.test(label)) return label;
+}
+
+function quotaWindow(row, minutes) {
+  if (!row) return;
+  const used = row.utilization;
+  const usedPercent = Number.isFinite(used) && used >= 0 && used <= 100 ? used : null;
+  const at = typeof row.resets_at === 'string' ? Date.parse(row.resets_at) : NaN;
+  const resetsAt = at > 0 ? Math.floor(at / 1000) : null;
+  if (usedPercent !== null || resetsAt !== null) return { minutes, usedPercent, resetsAt };
+}
+
+function snapshot(identity, response) {
+  if (response?.rate_limits_available === false) return unavailable(identity, 'unsupported');
+  const limits = response?.rate_limits;
   const windows = [];
   for (const [key, minutes] of [['five_hour', 300], ['seven_day', 10080]]) {
-    const row = response?.rate_limits?.[key];
-    if (!row) continue;
-    const used = row.utilization;
-    const usedPercent = Number.isFinite(used) && used >= 0 && used <= 100 ? used : null;
-    const at = typeof row.resets_at === 'string' ? Date.parse(row.resets_at) : NaN;
-    const resetsAt = at > 0 ? Math.floor(at / 1000) : null;
-    if (usedPercent !== null || resetsAt !== null) windows.push({ minutes, usedPercent, resetsAt });
+    const window = quotaWindow(limits?.[key], minutes);
+    if (window) windows.push(window);
   }
-  return windows.length ? { email, windows } : unavailable(email);
-}
-
-async function readUsage({ binary, sdkPath }) {
-  const abortController = new AbortController();
-  const done = Promise.withResolvers();
-  let query;
-  let email = null;
-  parentPort.once('message', () => abortController.abort());
-  try {
-    const sdk = await loadSdk(sdkPath, ['query']);
-    if (abortController.signal.aborted) return unavailable();
-    // Keep the SDK control channel alive without yielding a single user turn.
-    async function* noTurns() { await done.promise; }
-    query = sdk.query({ prompt: noTurns(), options: {
-      abortController, cwd: process.env.HOME || homedir(), pathToClaudeCodeExecutable: binary,
-      extraArgs: { 'safe-mode': null }, settings: { disableAllHooks: true, disableRemoteControl: true, autoMemoryEnabled: false },
-      settingSources: [], persistSession: false, tools: [], mcpServers: {}, strictMcpConfig: true,
-      plugins: [], permissionMode: 'dontAsk'
-    } });
-    const account = await query.accountInfo();
-    if (typeof account?.email === 'string' && /^[^\s@]+@[^\s@]+$/.test(account.email)) email = account.email;
-    if (account?.apiProvider && account.apiProvider !== 'firstParty') return unavailable(email, 'unsupported');
-    if (account?.tokenSource === 'none' && account.apiKeySource === 'none' && !email) return unavailable(null, 'login');
-    const getUsage = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
-    if (typeof getUsage !== 'function') return unavailable(email, 'unsupported');
-    return snapshot(email, await getUsage.call(query, { skipBehaviors: true }));
-  } catch {
-    return unavailable(email);
-  } finally {
-    done.resolve();
-    query?.close();
+  const models = new Set();
+  for (const row of Array.isArray(limits?.model_scoped) ? limits.model_scoped : []) {
+    const model = displayLabel(row?.display_name);
+    if (!model || models.has(model.toLowerCase())) continue;
+    const window = quotaWindow(row, 10080);
+    if (!window) continue;
+    models.add(model.toLowerCase());
+    windows.push({ ...window, model });
   }
+  return windows.length ? { ...identity, windows } : unavailable(identity);
 }
 
-if (workerData?.role === workerRole) {
-  readUsage(workerData).catch(() => unavailable()).then(result => {
-    parentPort.postMessage(result);
-    parentPort.close();
-  });
-}
-
-function createClaudeUsage({ binary, env = process.env, sdkPath, timeoutMs = 15000 } = {}) {
-  const home = env.HOME || homedir();
-  const scopedEnv = {
-    HOME: home, PATH: env.PATH || '/usr/bin:/bin',
-    DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_AUTOUPDATER: '1',
-    CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1', CLAUDE_CODE_SKIP_REPO_UPLOAD: '1'
+function options() {
+  return {
+    cwd: process.env.HOME || homedir(),
+    extraArgs: { 'safe-mode': null },
+    settings: { disableAllHooks: true, disableRemoteControl: true, autoMemoryEnabled: false },
+    settingSources: [], mcpServers: {}, strictMcpConfig: true
   };
-  for (const key of ['CLAUDE_CONFIG_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS']) {
-    if (env[key]) scopedEnv[key] = env[key];
+}
+
+async function readUsage(query, signal) {
+  const identity = { email: null };
+  try {
+    const account = await query.accountInfo();
+    signal.throwIfAborted();
+    if (typeof account?.email === 'string' && /^[^\s@]+@[^\s@]+$/.test(account.email)) identity.email = account.email;
+    if (account?.apiProvider && account.apiProvider !== 'firstParty') return unavailable(identity, 'unsupported');
+    if (account?.tokenSource === 'none' && account.apiKeySource === 'none' && !identity.email) return unavailable(identity, 'login');
+    const plan = typeof account?.subscriptionType === 'string'
+      ? displayLabel(account.subscriptionType.trim().replace(/^Claude(?: |$)/i, '')) : undefined;
+    if (plan) identity.plan = plan;
+    const getUsage = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof getUsage !== 'function') return unavailable(identity, 'unsupported');
+    return snapshot(identity, await getUsage.call(query, { skipBehaviors: true }));
+  } catch {
+    return unavailable(identity);
   }
+}
+
+serveQuery(workerRole, options, readUsage);
+
+function createClaudeUsage({ timeoutMs = 15_000, ...config } = {}) {
+  const runner = createQueryRunner(__filename, { ...config, role: workerRole, timeoutMs });
   let active;
-  let disposed = false;
 
   function read() {
-    if (disposed) return Promise.resolve(unavailable());
-    if (active) return active.promise;
-    const worker = new Worker(__filename, {
-      env: scopedEnv, execArgv: [],
-      workerData: { role: workerRole, binary: binary || path.join(home, '.local/bin/claude'), sdkPath }
-    });
-    const { promise, resolve } = Promise.withResolvers();
-    const stop = () => {
-      if (active?.promise !== promise) return;
-      worker.postMessage('stop');
-      finish(unavailable());
-      setTimeout(() => worker.terminate(), 1500).unref();
-    };
-    const timer = setTimeout(stop, timeoutMs);
-    function finish(value) {
-      clearTimeout(timer);
-      if (active?.promise === promise) active = undefined;
-      resolve(value);
+    if (!active) {
+      const promise = runner.read().then(value => {
+        if (active !== promise) return unavailable();
+        active = undefined;
+        return value ?? unavailable();
+      });
+      active = promise;
     }
-    active = { promise, stop };
-    worker.once('message', finish);
-    worker.once('error', () => finish(unavailable()));
-    worker.once('exit', () => finish(unavailable()));
-    return promise;
+    return active;
   }
 
   return {
     read,
+    cancel() {
+      active = undefined;
+      runner.cancel();
+    },
     dispose() {
-      disposed = true;
-      active?.stop();
+      active = undefined;
+      runner.dispose();
     }
   };
 }

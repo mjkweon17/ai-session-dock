@@ -10,8 +10,8 @@ const dark = '--vscode-sideBar-background:#181818;--vscode-foreground:#e0e0e0;--
 const directory = process.env.AI_SESSION_DOCK_IMAGES;
 const snapshot = (p, file) => directory && p.screenshot({path:path.join(directory, file + '.png')});
 
-async function run(browser) {
-  const p = await browser.newPage({ deviceScaleFactor:1.5, viewport: { width: 340, height: 710 }, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+async function testPage(browser, timezoneId, language = 'ko') {
+  const p = await browser.newPage({ deviceScaleFactor:1.5, viewport: { width: 340, height: 710 }, locale: 'ko-KR', timezoneId });
   const errors = [];
   p.setDefaultTimeout(15000);
   p.on('pageerror', e=>errors.push(e.message));
@@ -19,12 +19,12 @@ async function run(browser) {
   await p.route('**/*', route=>{
     const url = route.request().url();
     if (url === origin + '/') {
-      const html = make({ mediaPath, cspSource:origin, url:file=>origin+'/'+file, codex:process.env.CODEX_EXT, claude:process.env.CLAUDE_EXT });
+      const html = make({ mediaPath, language, cspSource:origin, url:file=>origin+'/'+file, codex:process.env.CODEX_EXT, claude:process.env.CLAUDE_EXT });
       return route.fulfill({contentType:'text/html', body: html.replace('<body>', '<body class="vscode-light">')
         .replace('</style>', 'body{'+css+'}body.vscode-light{'+light+'}body.vscode-dark{'+dark+'}</style>')});
     }
     const filename = url.slice(origin.length+1);
-    if (['ui.js','ui.css','usage.js','mcp.js','search-title.js'].includes(filename)) return route.fulfill({path:path.join(mediaPath,filename)});
+    if (['ui.js','ui.css','usage.js','mcp.js','search-title.js','i18n.js'].includes(filename)) return route.fulfill({path:path.join(mediaPath,filename)});
     return route.abort();
   });
   await p.addInitScript(()=>{
@@ -35,6 +35,11 @@ async function run(browser) {
       setState:state=>{window.prefs=state;sessionStorage.setItem('prefs',JSON.stringify(state));}
     });
   });
+  return {p, errors};
+}
+
+async function run(browser) {
+  const {p, errors} = await testPage(browser,'Asia/Seoul');
   await p.goto(origin);
   assert.deepEqual(errors,[]);
   const last = () => p.evaluate(()=>window.messages.at(-1));
@@ -69,6 +74,7 @@ async function run(browser) {
   const counts = p.locator('nav button span');
   assert.deepEqual(await counts.allTextContents(),['952','476','476']);
   assert.equal(await p.locator('.row').count(),68);
+  await checkSnapshotRefresh(p);
   assert.equal(await p.locator('img').count(),0);
   assert.equal(await p.locator('.group').count(),6);
   assert.equal(await p.locator('.running').textContent(),'작업 중');
@@ -85,6 +91,31 @@ async function run(browser) {
   const stateCounts = () => p.locator('#states button span').allTextContents();
   const visibleKeys = () => p.locator('.row:visible').evaluateAll(rows=>rows.map(row=>row.dataset.key));
   assert.deepEqual(await stateCounts(),['2','1','1']);
+  // A pending question is still in progress, even when only open tabs are shown.
+  await p.evaluate(()=>updateActivity([{key:'key2',updatedAt:sessions.items[2].updatedAt,activity:'waiting'}]));
+  const waiting = p.locator('[data-key=key2] .waiting');
+  assert.equal(await waiting.textContent(),'답변 필요');
+  assert.match(await p.locator('[data-key=key2] .open').getAttribute('aria-label'),/답변 필요/);
+  assert.deepEqual(await stateCounts(),['2','2','0']);
+  await state('running').click();
+  await state('open').click();
+  assert.deepEqual(await visibleKeys(),['key1','key2']);
+  await p.mouse.move(0,0);
+  if (directory) {
+    const end=await p.locator('.row').last().boundingBox();
+    await p.screenshot({path:path.join(directory,'waiting.png'),clip:{x:0,y:0,width:340,height:end.y+end.height+9}});
+  }
+  await p.evaluate(()=>updateActivity([
+    {key:'key1',updatedAt:sessions.items[1].updatedAt,activity:'waiting'},
+    {key:'key2',updatedAt:sessions.items[2].updatedAt,activity:'running'}
+  ]));
+  assert.equal(await p.locator('[data-key=key1] .waiting').textContent(),'답변 필요');
+  assert.equal(await p.locator('[data-key=key2] .running').textContent(),'작업 중');
+  assert.deepEqual(await stateCounts(),['2','2','0']);
+  await p.evaluate(()=>send());
+  assert.deepEqual(await visibleKeys(),['key1']);
+  await state('open').click();
+  await state('running').click();
   await p.locator('.group').nth(1).click();
   await state('open').click();
   assert.deepEqual(await visibleKeys(),['key1','key2']);
@@ -220,10 +251,18 @@ async function run(browser) {
   await snapshot(p,'dark');
   await p.keyboard.press('Escape');
   assert.equal(await p.locator('#menu').isVisible(),false);
+  await p.evaluate(()=>updateActivity([{key:'key6',updatedAt:sessions.items[6].updatedAt,activity:'waiting'}]));
   for (const width of [275,225,180]) {
     await p.setViewportSize({width,height:660});
     assert.ok(await p.locator('#states').evaluate(el=>el.scrollWidth<=el.clientWidth));
-    await p.locator('.row').nth(6).click({button:'right'});
+    const target = p.locator('[data-key=key6]');
+    // The context menu intentionally closes on resize and scroll. Wait for
+    // the new viewport and target position to settle before opening it.
+    await target.scrollIntoViewIfNeeded();
+    await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    const badge = await target.locator('.waiting').boundingBox();
+    assert.ok(badge && badge.x >= 0 && badge.x + badge.width <= width);
+    await target.click({button:'right'});
     const bounds = await p.locator('#menu').boundingBox();
     assert.ok(bounds && bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width && bounds.y+bounds.height<=660);
     assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth && document.querySelector('main').scrollWidth<=innerWidth),true);
@@ -264,7 +303,9 @@ async function run(browser) {
   assert.deepEqual(await p.locator('.percent').allTextContents(),['72%','54%','38%','81%']);
   assert.deepEqual(await p.locator('.email').allTextContents(),['dev@example.com','team@example.com']);
   assert.equal(await p.locator('.usage-window time').first().textContent(),'오늘 17:40');
+  assert.equal(await p.locator('#usage-clock span').textContent(),'초기화 (KST)');
   assert.equal(await p.locator('.usage-window time').nth(1).textContent(),'12/28 (월) 09:00');
+  await checkModelUsage(p);
   const usageY=await p.locator('#usage').boundingBox();
   await snapshot(p,'usage-expanded');
   await p.evaluate(()=>document.querySelector('main').scrollTop=250);
@@ -428,10 +469,93 @@ async function run(browser) {
   await p.reload();
   assert.equal(await p.locator('#states [aria-pressed=true]').count(),2);
   await p.keyboard.press('Escape');
-  assert.deepEqual(await p.evaluate(()=>prefs.collapsed),['즐겨찾기']);
+  assert.deepEqual(await p.evaluate(()=>prefs.collapsed),['favorites']);
 
   assert.deepEqual(errors,[]);
   console.log('Webview OK: MCP accordion, folder, stale and failure states, responsive layout, 952 mock sessions, tab markers, status, scroll, search context, keyboard, menus, favorites, deferred ordering, combined filters, quota and CSP.');
+}
+
+async function checkSnapshotRefresh(p) {
+  const result = await p.evaluate(() => {
+    const row = document.querySelector('[data-key=key2]');
+    const observer = new MutationObserver(() => {});
+    observer.observe(row,{attributes:true,childList:true,subtree:true,characterData:true});
+    const refresh = changes => {
+      const data = structuredClone(sessions);
+      Object.assign(data.items[2], changes);
+      window.dispatchEvent(new MessageEvent('message',{data}));
+    };
+    refresh({});
+    const writes = observer.takeRecords().length;
+    observer.disconnect();
+    refresh({readOnly:true});
+    const locked = row.querySelector('.edit').hidden;
+    refresh({folder:'new-folder'});
+    const folder = row.querySelector('.folder').textContent;
+    refresh({title:'New title'});
+    const title = row.querySelector('.title').textContent;
+    refresh({activity:'waiting'});
+    const waiting = row.querySelector('.waiting') !== null;
+    refresh({updatedAt:0});
+    const timestamp = row.querySelector('time').textContent;
+    refresh({});
+    const restored = row.isConnected && !row.querySelector('.edit').hidden &&
+      row.querySelector('.title').textContent===sessions.items[2].title;
+    return {writes,locked,folder,title,waiting,timestamp,restored};
+  });
+  assert.deepEqual(result,{writes:0,locked:true,folder:'new-folder',title:'New title',waiting:true,timestamp:'',restored:true});
+}
+
+async function checkModelUsage(p) {
+  const rows = p.locator('.usage-account.claude .usage-window');
+  const labels = () => rows.locator('span:first-child').allTextContents();
+  const brief = p.locator('.brief.claude');
+  const toggle = p.locator('#usage-toggle');
+  await p.evaluate(()=>{
+    window.originalQuota=structuredClone(usage.values.claude);
+    usage.values.claude={email:'user@example.com',plan:'Ultra',checkedAt:Date.now(),windows:[
+      {minutes:10080,remaining:70,reset:Date.now()+48*3600000},
+      {minutes:10080,model:'Fable',remaining:40,reset:Date.now()+72*3600000}
+    ]};
+    quota();
+  });
+  assert.equal(await p.locator('.account .plan').textContent(),'Ultra');
+  assert.deepEqual(await labels(),['주간 전체','주간 Fable']);
+  assert.deepEqual(await rows.locator('.percent').allTextContents(),['70%','40%']);
+  assert.deepEqual(await rows.locator('time').allTextContents(),['12/26 (토) 14:20','12/27 (일) 14:20']);
+  assert.deepEqual(await rows.locator('.usage-track i').evaluateAll(els=>els.map(el=>el.style.width)),['70%','40%']);
+  await p.mouse.move(0,0);
+  await snapshot(p,'usage-models');
+  if (directory) await p.locator('#usage').screenshot({path:path.join(directory,'fable-panel.png')});
+  await p.locator('#usage-clock').click();
+  assert.deepEqual(await rows.locator('time').allTextContents(),['2일 0시간','3일 0시간']);
+  await p.locator('#usage-clock').click();
+  await toggle.click();
+  assert.equal(await brief.locator('b').textContent(),'70%');
+  assert.match(await brief.getAttribute('title'),/주간 Fable 잔여 40%/);
+  await p.evaluate(()=>{usage.values.claude.windows[0].remaining=null;quota();});
+  assert.equal(await brief.locator('b').textContent(),'—');
+  await toggle.click();
+  await p.evaluate(()=>{
+    usage.values.claude.windows[0].remaining=70;
+    usage.values.claude.windows.unshift(originalQuota.windows[0]);
+    usage.values.claude.email='a-very-long-account-for-a-narrow-sidebar@example.com';
+    document.body.className='vscode-dark';
+    quota();
+  });
+  assert.deepEqual(await labels(),['5시간','주간 전체','주간 Fable']);
+  for(const width of [340,310,270,245,225,180]) {
+    await p.setViewportSize({width,height:680});
+    assert.ok(await p.locator('#usage-details').evaluate(el=>el.scrollWidth<=el.clientWidth),'usage overflow '+width);
+    assert.ok(await rows.evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)),'row overflow '+width);
+    assert.ok(await rows.locator('.percent').evaluateAll(els=>
+      new Set(els.map(el=>el.getBoundingClientRect().right)).size===1),'unaligned percentages '+width);
+    if (width===340 || width===245) await snapshot(p,'usage-models-'+width);
+  }
+  await p.setViewportSize({width:358,height:660});
+  await p.evaluate(()=>{usage.values.claude=originalQuota;document.body.className='vscode-light';quota();});
+  assert.equal(await p.locator('.account .plan').count(),0);
+  assert.deepEqual(await labels(),['5시간','주간']);
 }
 
 async function checkSessionUX(p,{state,stateCounts,counts,visibleKeys,last}) {
@@ -594,6 +718,213 @@ async function checkSessionUX(p,{state,stateCounts,counts,visibleKeys,last}) {
   await p.evaluate(()=>{document.querySelector('main').scrollTop=0;send();});
 }
 
-(async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME});
-  try{await run(browser);}finally{await browser.close();}
+async function checkLocalClockAndMac(browser) {
+  const {p, errors} = await testPage(browser,'America/Los_Angeles');
+  await p.addInitScript(()=>{
+    Object.defineProperty(navigator,'userAgentData',{value:{platform:'macOS'}});
+  });
+  await p.goto(origin);
+  await p.evaluate(()=>{
+    const checkedAt=Date.parse('2026-03-08T09:30:00Z');
+    Date.now=()=>checkedAt;
+    const post=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    post({type:'usage',view:{expanded:true,relative:false},pending:[],values:{
+      codex:{checkedAt,windows:[
+        {minutes:300,remaining:35,reset:checkedAt+3600000},
+        {minutes:10080,remaining:50,reset:Date.parse('2026-03-09T07:05:00Z')}
+      ]}
+    }});
+    post({type:'mcp',values:{codex:{checkedAt,servers:[]}},pending:[],expanded:false,ttl:300000});
+    post({type:'sessions',scope:'workspace',items:[
+      {key:'sample',provider:'codex',title:'demo',folder:'test',updatedAt:checkedAt}
+    ],tabs:[],problems:[],loading:[]});
+  });
+  assert.equal(await p.locator('#usage-clock span').textContent(),'초기화 (현지)');
+  assert.equal(await p.locator('#usage-updated').textContent(),'최근 조회 01:30');
+  assert.equal(await p.locator('#mcp-time').textContent(),'최근 조회 01:30');
+  assert.match(await p.locator('.mcp-brief.codex').getAttribute('title'),/01:30 America\/Los_Angeles/);
+  assert.deepEqual(await p.locator('.usage-window time').allTextContents(),['오늘 03:30','3/9 (월) 00:05']);
+  assert.match(await p.locator('.usage-window time').first().getAttribute('title'),/America\/Los_Angeles/);
+  await p.locator('#usage-clock').click();
+  assert.equal(await p.locator('.usage-window time').first().textContent(),'1시간 0분');
+  assert.equal(await p.locator('[data-command=beside] span').textContent(),'⌘Enter');
+  await p.keyboard.press('Meta+f');
+  assert.equal(await p.locator('#search:focus').count(),1);
+  await p.keyboard.press('Meta+Enter');
+  assert.deepEqual(await p.evaluate(()=>messages.at(-1)),{action:'beside',key:'sample'});
+  await p.evaluate(()=>{
+    const checkedAt=Date.now();
+    const post=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    window.renderProviders=providers=>{
+      post({type:'sessions',providers,scope:'workspace',tabs:[],problems:[],loading:[],
+        items:providers.map(provider=>({key:provider,provider,title:'local',folder:'demo',readOnly:true,updatedAt:checkedAt}))});
+      post({type:'usage',providers,view:{expanded:true,relative:false},pending:[],values:{
+        claude:{checkedAt,windows:[{minutes:10080,remaining:88,reset:checkedAt+3600000}]}
+      }});
+      post({type:'mcp',providers,folders:['demo'],index:0,pending:[],expanded:true,reset:true,ttl:300000,
+        values:{claude:{checkedAt,servers:[{name:'demo',state:'connected',tools:[]}]}}});
+    };
+    renderProviders(['claude']);
+  });
+  assert.equal(await p.locator('#usage.single-provider .usage-account').count(),1);
+  assert.equal(await p.locator('.usage-account .account strong').textContent(),'Claude Code');
+  assert.equal(await p.locator('.usage-problem').count(),0);
+  assert.deepEqual(await p.locator('#mcp.single-provider .mcp-labels span:visible').allTextContents(),['서버','Claude Code']);
+  assert.deepEqual(await p.locator('.mcp-cell').allTextContents(),['연결']);
+  assert.ok(await p.locator('nav [data-provider=codex]').isHidden());
+  assert.ok(await p.locator('nav [data-provider=claude]').isVisible());
+  assert.ok(await p.locator('.row.claude .edit').evaluate(button=>button.hidden));
+  await p.locator('.row.claude .open').click({button:'right'});
+  assert.ok(await p.locator('[data-command=rename]').isHidden());
+  await p.keyboard.press('Escape');
+  await p.evaluate(()=>renderProviders([]));
+  assert.equal(await p.locator('#usage').isVisible(),false);
+  assert.equal(await p.locator('#mcp').isVisible(),false);
+  assert.ok(await p.locator('#new').isDisabled());
+  assert.equal(await p.locator('#empty button').textContent(),'설치 환경 확인');
+  await p.locator('#empty button').click();
+  assert.equal(await p.evaluate(()=>messages.at(-1).action),'setup');
+  assert.deepEqual(errors,[]);
+}
+
+async function checkEnglish(browser) {
+  // Deliberately keep Chromium in Korean to test the extension's English override.
+  const {p, errors} = await testPage(browser,'America/Los_Angeles','en');
+  await p.addInitScript(()=>sessionStorage.setItem('prefs',JSON.stringify({collapsed:['즐겨찾기']})));
+  await p.goto(origin);
+  await p.evaluate(()=>{
+    const checkedAt=Date.parse('2026-03-08T09:30:00Z');
+    const RealDate=Date;
+    window.Date=class extends RealDate {
+      constructor(...args) { super(...(args.length?args:[checkedAt])); }
+      static now() { return checkedAt; }
+    };
+    const post=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    const sessions={type:'sessions',scope:'workspace',tabs:[['1','active'],['2','open']],loading:[],problems:[],
+      items:['Release notes','API pagination','Review sign-in flow','검색 개선 {name}'].map((title,i)=>({
+        key:String(i), title, folder:'demo', provider:i%2?'claude':'codex', pinned:i===0,
+        activity:[undefined,'running','waiting','unread'][i], updatedAt:Date.now()-i*60000
+      }))};
+    post(structuredClone(sessions));
+    window.showExample=()=>{
+      sessions.items[3].title='Improve search results';
+      post(sessions);
+    };
+    const hourly={minutes:300,remaining:64,reset:checkedAt+3600000};
+    const weekly={minutes:10080,remaining:47,reset:Date.parse('2026-03-09T07:05:00Z')};
+    post({type:'usage',pending:[],view:{expanded:true,relative:false},values:{
+      codex:{checkedAt,email:'alex@example.com',windows:[hourly,weekly]},
+      claude:{checkedAt,email:'alex@example.com',plan:'Max',windows:[hourly,weekly,{...weekly,model:'Fable',remaining:88}]}
+    }});
+    window.checkMcp=expanded=>post({type:'mcp',expanded,folders:['demo'],index:0,ttl:300000,pending:[],values:{
+      codex:{checkedAt,servers:[{name:'example',state:'connected',tools:['find']}]},
+      claude:{checkedAt,servers:[{name:'example',state:'connected',tools:['find','list']}]}
+    }});
+    checkMcp(false);
+  });
+  assert.deepEqual(errors,[]);
+  assert.equal(await p.locator('html').getAttribute('lang'),'en');
+  assert.equal(await p.locator('#scope option:checked').textContent(),'Current Workspace');
+  assert.equal(await p.locator('.group').first().getAttribute('aria-expanded'),'false');
+  await p.locator('.group').first().click();
+  assert.deepEqual(await p.evaluate(()=>prefs.collapsed),[]);
+  assert.deepEqual(await p.locator('.status').allTextContents(),['Running','Needs Input','Unread']);
+  assert.match(await p.locator('[data-key="1"] .open').getAttribute('title'),/Active tab/);
+  assert.equal(await p.locator('[data-key="3"] .title').textContent(),'검색 개선 {name}');
+  assert.equal(await p.locator('#usage-clock span').textContent(),'Resets (local)');
+  assert.equal(await p.locator('#usage-updated').textContent(),'Checked 01:30');
+  assert.equal(await p.locator('.model-window span').first().textContent(),'Weekly Fable');
+  assert.deepEqual(await p.locator('.codex .usage-window time').allTextContents(),['Today 03:30','Mon 3/9 00:05']);
+  await p.evaluate(()=>showExample());
+  assert.equal(await p.locator('[data-key="3"] .title').textContent(),'Improve search results');
+  await p.mouse.move(0,0);
+  await snapshot(p,'english');
+  await p.locator('#usage-clock').click();
+  assert.equal(await p.locator('.usage-window time').first().textContent(),'1h 0m');
+  assert.equal(await p.locator('.usage-window time').first().getAttribute('aria-label'),'1 hour 0 minutes');
+  const checkWidth=async width=>{
+    await p.setViewportSize({width,height:710});
+    const overflow=await p.evaluate(()=>[...document.querySelectorAll(
+      'header,#states,#usage-toggle,.usage-window,#mcp-toggle,.mcp-columns,.mcp-meta,main,.open,.meta'
+    )].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id||el.className));
+    assert.deepEqual(overflow,[],'Overflow at '+width+'px: '+overflow.join(', '));
+  };
+  for(const width of [340,280,240,195]) await checkWidth(width);
+  await checkWidth(340);
+  await p.locator('#mcp-toggle').click();
+  await p.evaluate(()=>checkMcp(true));
+  assert.deepEqual(await p.locator('.mcp-cell').allTextContents(),['Connected','Connected']);
+  assert.equal(await p.locator('#mcp-folder').textContent(),'Folder · demo');
+  await p.locator('.mcp-server').click();
+  assert.match(await p.locator('.mcp-detail').innerText(),/1 tool\b[\s\S]*2 tools/);
+  await snapshot(p,'english-mcp');
+  for(const width of [340,280,240,195]) await checkWidth(width);
+  await checkWidth(340);
+  await p.locator('#search').fill('not a matching title');
+  assert.equal(await p.locator('#empty p').textContent(),'No sessions match your search or filters.');
+  assert.doesNotMatch(await p.locator('body').innerText(),/[가-힣]/);
+  assert.deepEqual(errors,[]);
+}
+
+async function checkPrivacy(browser) {
+  const {p, errors} = await testPage(browser,'Asia/Seoul');
+  const {PrivateSessions} = require('../src/privacy');
+  const {setLanguage} = require('../src/i18n');
+  setLanguage('ko');
+  await p.goto(origin);
+  const now = Date.now();
+  const send = msg => p.evaluate(data => window.dispatchEvent(new MessageEvent('message',{data})),msg);
+  const sessions = {type:'sessions',scope:'workspace',loading:[],problems:[],tabs:[['sensitive-key','open']],
+    items:[{key:'sensitive-key',title:'sensitive-title',folder:'sensitive-folder',provider:'codex',
+      pinned:true,updatedAt:now,activity:'running'}]};
+  const quota = {type:'usage',mode:'auto',view:{expanded:true,relative:false},pending:[],
+    values:{codex:{checkedAt:now,email:'sensitive@example.com',windows:[{remaining:85,minutes:300}]}}};
+  const connections = {type:'mcp',folders:['sensitive-root'],index:0,expanded:true,pending:[],ttl:300000,
+    values:{codex:{checkedAt:now,servers:[{name:'sensitive-mcp',state:'connected',tools:['sensitive-tool']}]}}};
+  await send(sessions);
+  await send(quota);
+  await send(connections);
+  await p.locator('#search').fill('sensitive');
+  assert.equal(await p.locator('.email').textContent(),'sensitive@example.com');
+  assert.match(await p.locator('#mcp-list').textContent(),/sensitive-mcp/);
+  await send({...connections,expanded:false,folders:[],values:{codex:{total:1,connected:1,checkedAt:now}}});
+  assert.equal(await p.locator('.mcp-brief.codex b').textContent(),'1/1');
+  assert.doesNotMatch(await p.locator('#mcp').innerHTML(),/sensitive/);
+  await send({...connections,expanded:false,folders:[],values:{},private:true,reset:true});
+  await send({...quota,mode:'manual',values:{}});
+  const masked = new PrivateSessions().message(sessions);
+  await send(masked);
+  assert.equal(await p.locator('#privacy').isVisible(),true);
+  assert.equal(await p.locator('#mcp').isVisible(),false);
+  assert.equal(await p.locator('#search').inputValue(),'');
+  assert.match(await p.locator('#usage-accounts').innerText(),/새로 고침/);
+  assert.equal(await p.locator('.row .title').textContent(),'세션 1');
+  assert.equal(await p.locator('.row .folder').textContent(),'폴더 숨김');
+  assert.equal(await p.locator('.row .edit').isVisible(),false);
+  assert.equal(await p.locator('.row').getAttribute('data-tab'),'open');
+  assert.doesNotMatch(await p.locator('body').innerHTML(),/sensitive/);
+  await p.locator('.row .open').focus();
+  await p.keyboard.press('F2');
+  assert.ok(!await p.evaluate(()=>messages.some(msg=>msg.action==='rename')));
+  await send({...quota,mode:'off',values:{}});
+  assert.equal(await p.locator('#usage').isVisible(),false);
+  await p.locator('[data-state=running]').click();
+  await p.locator('nav [data-provider=codex]').click();
+  await p.locator('#search').fill('세션');
+  await send({...masked,revision:1});
+  assert.deepEqual(await p.evaluate(()=>prefs),{filter:'all',openOnly:false,stateFilter:'',collapsed:[],revision:1});
+  assert.equal(await p.locator('#search').inputValue(),'');
+  await send({...sessions,revision:1});
+  assert.equal(await p.locator('#privacy').isVisible(),false);
+  assert.equal(await p.locator('.row .title').textContent(),'sensitive-title');
+  assert.deepEqual(errors,[]);
+  console.log('Privacy mode, MCP summary, manual/off usage and reset OK.');
+}
+
+(async()=>{
+  for (const check of [checkPrivacy,run,checkLocalClockAndMac,checkEnglish]) {
+    const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROME});
+    try{await check(browser);}finally{await browser.close();}
+  }
+  console.log('Korean and English UI, local timezone, DST, and Mac shortcut emulation OK.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

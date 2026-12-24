@@ -10,16 +10,15 @@ const { createCodexMcp } = require('../src/codex-mcp');
 
 function fixture(t, { binary = process.execPath, mode, timeoutMs } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-session-dock-codex-mcp-'));
-  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: '/usr/bin:/bin', MODE:mode };
+  const env = { HOME: cwd, CODEX_HOME: path.join(cwd, '.codex'), TMPDIR: cwd, PATH: '/usr/bin:/bin' };
   fs.mkdirSync(env.CODEX_HOME);
-  fs.writeFileSync(path.join(cwd, 'app-server'), '(' + fakeAppServer.toString() + ')();');
+  fs.writeFileSync(path.join(cwd, 'app-server'), '(' + fakeAppServer.toString() + ')(' + JSON.stringify(mode) + ');');
   const reader = createCodexMcp({ binary, env, timeoutMs });
   t.after(()=>{ reader.dispose(); fs.rmSync(cwd,{ recursive:true,force:true }); });
   return { cwd, reader, env };
 }
 
-function fakeAppServer() {
-  const mode = process.env.MODE;
+function fakeAppServer(mode) {
   const fs = require('node:fs');
   const rows = {
     offline: { toolsError:'raw SENSITIVE' },

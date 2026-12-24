@@ -7,6 +7,14 @@ function isClaude(tab) {
   return type === 'claudeVSCodePanel' || type === 'mainThreadWebview-claudeVSCodePanel';
 }
 
+function codexUri(tab) {
+  const input = tab?.input;
+  const uri = input?.uri;
+  if (uri?.scheme !== 'openai-codex' || uri.authority !== 'route') return;
+  if (input.viewType && input.viewType !== 'chatgpt.conversationEditor') return;
+  return uri;
+}
+
 function normalize(text) {
   return (text || '').replace(/\s+/g, ' ').trim();
 }
@@ -32,9 +40,15 @@ class SessionTabs {
   constructor(groups, send) {
     this.groups = groups;
     this.send = send;
+    this.reset();
+  }
+
+  reset() {
+    this.pending = undefined;
     this.keys = new Set();
     this.titles = new Map();
     this.revealed = new WeakMap();
+    this.codexHints = new WeakMap();
     this.last = [];
   }
 
@@ -70,7 +84,6 @@ class SessionTabs {
   }
 
   match(tab) {
-    const input = tab.input;
     const label = normalize(tab.label);
     if (isClaude(tab)) {
       const known = this.revealed.get(tab);
@@ -79,12 +92,28 @@ class SessionTabs {
       return this.titles.get('claude:' + label);
     }
 
-    const uri = input?.uri;
-    if (uri?.scheme !== 'openai-codex' || uri.authority !== 'route') return;
-    if (input.viewType && input.viewType !== 'chatgpt.conversationEditor') return;
+    const uri = codexUri(tab);
+    if (!uri) return;
     const [, route, id] = uri.path.split('/');
     if (route === 'local' && uuid.test(id)) return 'codex:' + id;
     if (uri.path === '/extension/panel/new') return this.titles.get('codex:' + label);
+  }
+
+  // A new day directory might not be watched yet. A tab can gain a session
+  // ID or title first. Use the change to request discovery, never as a row.
+  hasNewCodexTab(event) {
+    let found = false;
+    for (const tab of [...(event?.opened || []), ...(event?.changed || [])]) {
+      const uri = codexUri(tab);
+      if (!uri) continue;
+      const key = this.match(tab);
+      const label = normalize(tab.label);
+      const hint = uri.path + '\n' + label;
+      const draft = uri.path === '/extension/panel/new' && label && label !== 'Codex';
+      if ((key || draft) && !this.keys.has(key) && this.codexHints.get(tab) !== hint) found = true;
+      this.codexHints.set(tab, hint);
+    }
+    return found;
   }
 
   snapshot() {

@@ -2,8 +2,10 @@
   "name": "ai-session-dock",
   "publisher": "mjkweon17",
   "displayName": "AI Session Dock",
-  "description": "Find and reopen local Codex and Claude Code sessions in VS Code. Track running work and unread replies from one sidebar.",
-  "version": "1.8.1",
+  "description": "%description%",
+  "version": "1.12.1",
+  "icon": "media/icon.png",
+  "galleryBanner": { "color": "#1E1B4B", "theme": "dark" },
   "private": true,
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/mjkweon17/ai-session-dock.git" },
@@ -14,12 +16,62 @@
   "categories": ["Other"],
   "extensionKind": ["workspace"],
   "capabilities": {
-    "untrustedWorkspaces": { "supported": false },
+    "untrustedWorkspaces": { "supported": false, "description": "%trust%" },
     "virtualWorkspaces": { "supported": false }
   },
   "main": "./src/extension.js",
   "scripts": { "test": "node --test test/*.test.js", "package": "python3 scripts/package.py" },
   "contributes": {
+    "configuration": {
+      "title": "AI Session Dock",
+      "properties": {
+        "aiSessionDock.language": {
+          "type": "string", "scope": "application", "default": "auto",
+          "enum": ["auto", "ko", "en"],
+          "enumItemLabels": ["%language.auto%", "한국어", "English"],
+          "enumDescriptions": ["%language.autoHint%", "한국어", "English"],
+          "description": "%settings.language%"
+        },
+        "aiSessionDock.privacyMode": {
+          "type": "boolean", "scope": "application", "default": false,
+          "description": "%settings.privacyMode%"
+        },
+        "aiSessionDock.hideEmail": {
+          "type": "boolean", "scope": "application", "default": false,
+          "description": "%settings.hideEmail%"
+        },
+        "aiSessionDock.usageMode": {
+          "type": "string", "scope": "machine", "default": "auto",
+          "enum": ["auto", "manual", "off"],
+          "enumItemLabels": ["%usageMode.auto%", "%usageMode.manual%", "%usageMode.off%"],
+          "description": "%settings.usageMode%"
+        },
+        "aiSessionDock.codexMcpEnv": {
+          "type": "array", "scope": "machine", "default": [],
+          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "uniqueItems": true,
+          "description": "%settings.codexMcpEnv%"
+        },
+        "aiSessionDock.providers": {
+          "type": "string", "scope": "machine", "default": "auto",
+          "enum": ["auto", "both", "codex", "claude"],
+          "enumDescriptions": ["%providers.auto%", "%providers.both%", "%providers.codex%", "%providers.claude%"],
+          "description": "%settings.providers%"
+        },
+        "aiSessionDock.codexPath": {
+          "type": "string", "scope": "machine", "default": "",
+          "description": "%settings.codexPath%"
+        },
+        "aiSessionDock.claudePath": {
+          "type": "string", "scope": "machine", "default": "",
+          "description": "%settings.claudePath%"
+        },
+        "aiSessionDock.claudeSdkPath": {
+          "type": "string", "scope": "machine", "default": "",
+          "description": "%settings.claudeSdkPath%"
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         { "id": "ai-session-dock", "title": "AI Session Dock", "icon": "media/sessions.svg" }
@@ -31,13 +83,17 @@
       ]
     },
     "commands": [
-      { "command": "aiSessionDock.show", "title": "Show Sessions", "category": "AI Session Dock" },
-      { "command": "aiSessionDock.refresh", "title": "Refresh Sessions", "category": "AI Session Dock", "icon": "$(refresh)" },
-      { "command": "aiSessionDock.new", "title": "New Session", "category": "AI Session Dock" }
+      { "command": "aiSessionDock.checkSetup", "title": "%command.checkSetup%", "category": "AI Session Dock" },
+      { "command": "aiSessionDock.show", "title": "%command.show%", "category": "AI Session Dock" },
+      { "command": "aiSessionDock.refresh", "title": "%command.refresh%", "category": "AI Session Dock", "icon": "$(refresh)" },
+      { "command": "aiSessionDock.togglePrivacy", "title": "%command.togglePrivacy%", "category": "AI Session Dock", "icon": "$(eye-closed)" },
+      { "command": "aiSessionDock.resetData", "title": "%command.resetData%", "category": "AI Session Dock" },
+      { "command": "aiSessionDock.new", "title": "%command.new%", "category": "AI Session Dock" }
     ],
     "menus": {
       "view/title": [
-        { "command": "aiSessionDock.refresh", "when": "view == aiSessionDock.list", "group": "navigation" }
+        { "command": "aiSessionDock.togglePrivacy", "when": "view == aiSessionDock.list", "group": "navigation@1" },
+        { "command": "aiSessionDock.refresh", "when": "view == aiSessionDock.list", "group": "navigation@2" }
       ]
     }
   }

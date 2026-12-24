@@ -7,10 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { createCodexUsage } = require('../src/codex');
 
-function server() {
+function server(replies) {
   const fs = require('node:fs');
   const lines = require('node:readline').createInterface({ input: process.stdin });
-  const replies = JSON.parse(process.env.REPLIES);
   lines.on('line', line => {
     const { id, method, params } = JSON.parse(line);
     fs.appendFileSync('requests', JSON.stringify({ method, params }) + '\n');
@@ -32,9 +31,9 @@ const weekly = { minutes: 10080, usedPercent: 65.25, resetsAt: 1900600000 };
 
 function fixture(t, auth, limits) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-usage-'));
-  fs.writeFileSync(path.join(cwd, 'app-server'), '(' + server.toString() + ')();');
   const replies = { 'account/read': auth, 'account/rateLimits/read': limits };
-  const reader = createCodexUsage({ binary: process.execPath, cwd, env: { HOME: cwd, REPLIES: JSON.stringify(replies) } });
+  fs.writeFileSync(path.join(cwd, 'app-server'), '(' + server.toString() + ')(' + JSON.stringify(replies) + ');');
+  const reader = createCodexUsage({ binary: process.execPath, cwd, env: { HOME: cwd } });
   t.after(() => {
     reader.dispose();
     fs.rmSync(cwd, { recursive: true, force: true });

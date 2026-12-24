@@ -1,9 +1,11 @@
 'use strict';
 
+const { LocalizedError } = require('./i18n');
+
 const path = require('node:path');
 const { openServer } = require('./codex');
 
-const unavailable = () => new Error('Codex MCP 상태를 확인할 수 없습니다.');
+const unavailable = () => new LocalizedError('codexMcp');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const namePattern = /^[\p{L}\p{N}_.-]{1,128}$/u;
 
@@ -64,14 +66,14 @@ async function inspect(request, cwd, stopped) {
   return entries;
 }
 
-function createCodexMcp({ binary = 'codex', env = process.env, timeoutMs = 25_000 } = {}) {
+function createCodexMcp({ binary, env = process.env, getMcpEnv, timeoutMs = 25_000 } = {}) {
   const active = new Set();
   let disposed = false;
   return {
     async read(cwd, signal) {
       if (disposed || signal?.aborted || typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw unavailable();
       let server;
-      try { server = openServer(binary, cwd, env); }
+      try { server = openServer(binary, cwd, env, getMcpEnv?.()); }
       catch { throw unavailable(); }
       active.add(server);
       let expired = false;

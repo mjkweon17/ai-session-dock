@@ -40,6 +40,34 @@ function host(options = {}) {
   return { list, opened, warnings, renamed, messages, prompts, latest: () => messages.at(-1) };
 }
 
+test('Claude transcript fallback keeps paths private and rejects rename before the prompt', async () => {
+  const row = { ...claude, activityPath: '/private/session.jsonl', readOnly: true };
+  const { list, latest, warnings, prompts, opened } = host({ providers: { claude: { list: async () => [row] } } });
+  await list.handle({ action: 'ready' });
+  assert.equal(latest().items[0].readOnly, true);
+  assert.equal(Object.hasOwn(latest().items[0], 'activityPath'), false);
+  await list.handle({ action: 'rename', key: claudeKey, readOnly: false });
+  assert.match(warnings[0], /Claude Agent SDK/);
+  assert.deepEqual(prompts, []);
+  await list.handle({ action: 'open', key: claudeKey });
+  assert.equal(opened.length, 1);
+});
+
+test('a single editor opens directly, and a missing editor gives an installation hint', async () => {
+  const calls = [], warnings = [];
+  const code = {
+    commands: { executeCommand: name => calls.push(name) },
+    window: { showWarningMessage: text => warnings.push(text) }
+  };
+  const launcher = createLauncher(code, null, ['claude']);
+  await launcher.choose();
+  assert.deepEqual(calls, ['claude-vscode.editor.open']);
+  assert.equal(await launcher.open(codex), false);
+  await createLauncher(code, null, []).choose();
+  assert.match(warnings[0], /Codex/);
+  assert.equal(warnings.length, 2);
+});
+
 test('scopes to exact workspace roots and keeps only the latest valid row per provider and ID', () => {
   const rows = [
     { ...codex, title: 'old', updatedAt: 1 }, codex, { ...codex, title: 'older', updatedAt: 2 },
@@ -286,4 +314,47 @@ test('refreshes a changed workspace after a title prompt closes', async () => {
   await pending;
   assert.deepEqual(renamed, []);
   assert.equal(latest().items.length, 2);
+});
+
+test('focus during a pending load coalesces a hidden discovery into one fresh list', async () => {
+  const { list, latest } = host();
+  const first = Promise.withResolvers();
+  let calls = 0;
+  list.providers.codex.list = () => ++calls === 1 ? first.promise : [codex];
+  const loading = list.refresh();
+  list.needsRefresh = true;
+  await list.handle({ action: 'focus' });
+  await list.handle({ action: 'ready' });
+  assert.equal(calls, 1);
+  first.resolve([]);
+  await loading;
+  assert.equal(calls, 2);
+  assert.equal(list.needsRefresh, false);
+  assert.deepEqual(latest().items.map(row => row.key), [codexKey, claudeKey]);
+});
+
+test('a late pin save does not publish or retain sessions after disposal', async () => {
+  const { list, messages } = host();
+  await list.refresh();
+  const saving = Promise.withResolvers(), release = Promise.withResolvers();
+  list.store.update = () => { saving.resolve(); return release.promise; };
+  const action = list.handle({ action: 'pin', key: codexKey });
+  await saving.promise;
+  const count = messages.length;
+  list.dispose();
+  release.resolve();
+  await action;
+  assert.equal(messages.length, count);
+  assert.equal(list.maps.size, 0);
+  assert.equal(list.pins.size, 0);
+});
+
+test('returning to a hidden sidebar reloads a workspace invalidated after a discovery', async () => {
+  const {list,latest} = host();
+  await list.refresh();
+  list.needsRefresh = true;
+  list.workspaceChanged();
+  assert.equal(latest().items.length,0);
+  await list.handle({action:'focus'});
+  assert.deepEqual(latest().items.map(row=>row.key),[codexKey,claudeKey]);
 });
