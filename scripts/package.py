@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
@@ -163,12 +164,21 @@ def build(root=ROOT):
     p = json.loads(inputs['extension/package.json'])
     nls = json.loads(inputs['extension/package.nls.json'])
     name, publisher, version = p['name'], p['publisher'], p['version']
-    if not all(re.fullmatch(r'[a-zA-Z0-9][\w-]*', part) for part in (name, publisher)):
+    if not all(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9-]*', part) for part in (name, publisher)):
         raise PackageError('Invalid package identity')
+    # vsce always includes the manifest and README. Check its other inputs
+    # against our reviewed list so a direct vsce build cannot silently diverge.
+    if sorted(p['files']) != sorted(set(SOURCES) - {'package.json', 'README.md'}):
+        raise PackageError('Unexpected Marketplace file list')
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][\w.+-]+)?', version) or p['icon'] != 'media/icon.png':
         raise PackageError('Invalid package version or icon')
     icon_asset = 'extension/media/icon.png'
-    inputs[DETAILS] = marketplace_details(inputs['extension/README.md'], p['repository']['url'])
+    repository = p['repository']['url']
+    inputs[DETAILS] = marketplace_details(inputs['extension/README.md'], repository)
+    for url in (p['bugs']['url'], p['homepage']):
+        parts = urlsplit(url)
+        if parts.scheme != 'https' or not parts.hostname or parts.username is not None or re.search(r'\s', url):
+            raise PackageError('Invalid Marketplace link')
     banner = p['galleryBanner']
     manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -176,16 +186,28 @@ def build(root=ROOT):
     <Identity Language="en-US" Id="{name}" Version="{version}" Publisher="{publisher}"/>
     <DisplayName>{escape(p['displayName'])}</DisplayName>
     <Description xml:space="preserve">{escape(nls['description'])}</Description>
-    <Categories>Other</Categories>
+    <Tags>{escape(','.join(p['keywords']))}</Tags>
+    <Categories>{escape(','.join(p['categories']))}</Categories>
+    <GalleryFlags>Public</GalleryFlags>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value={quoteattr(p['engines']['vscode'])}/>
       <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace"/>
       <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value=""/>
       <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value=""/>
+      <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value=""/>
+      <Property Id="Microsoft.VisualStudio.Code.EnabledApiProposals" Value=""/>
       <Property Id="Microsoft.VisualStudio.Code.ExecutesCode" Value="true"/>
+      <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value={quoteattr(repository)}/>
+      <Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value={quoteattr(repository)}/>
+      <Property Id="Microsoft.VisualStudio.Services.Links.GitHub" Value={quoteattr(repository)}/>
+      <Property Id="Microsoft.VisualStudio.Services.Links.Support" Value={quoteattr(p['bugs']['url'])}/>
+      <Property Id="Microsoft.VisualStudio.Services.Links.Learn" Value={quoteattr(p['homepage'])}/>
       <Property Id="Microsoft.VisualStudio.Services.Branding.Color" Value={quoteattr(banner['color'])}/>
       <Property Id="Microsoft.VisualStudio.Services.Branding.Theme" Value={quoteattr(banner['theme'])}/>
+      <Property Id="Microsoft.VisualStudio.Services.GitHubFlavoredMarkdown" Value="true"/>
+      <Property Id="Microsoft.VisualStudio.Services.Content.Pricing" Value="Free"/>
     </Properties>
+    <License>extension/LICENSE.txt</License>
     <Icon>{icon_asset}</Icon>
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>

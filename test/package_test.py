@@ -109,6 +109,50 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(vsix.PackageError, 'Linked'):
             vsix.build(self.root)
 
+    def test_marketplace_metadata_matches_the_extension(self):
+        with ZipFile(vsix.build(self.root)) as archive:
+            p = json.loads(archive.read('extension/package.json'))
+            nls = json.loads(archive.read('extension/package.nls.json'))
+            metadata = ET.fromstring(archive.read(vsix.MANIFEST)).find('{*}Metadata')
+            identity = metadata.find('{*}Identity')
+            self.assertEqual(identity.get('Publisher'), p['publisher'])
+            self.assertEqual(identity.get('Id'), p['name'])
+            self.assertEqual(identity.get('Version'), p['version'])
+            for page in (vsix.DETAILS, 'extension/README.ko.md'):
+                self.assertIn(f"`{p['publisher']}.{p['name']}`", archive.read(page).decode())
+            self.assertEqual(metadata.findtext('{*}DisplayName'), p['displayName'])
+            self.assertEqual(metadata.findtext('{*}Description'), nls['description'])
+            self.assertEqual(metadata.findtext('{*}Tags'), ','.join(p['keywords']))
+            self.assertEqual(metadata.findtext('{*}Categories'), ','.join(p['categories']))
+            self.assertEqual(metadata.findtext('{*}GalleryFlags'), 'Public')
+            self.assertEqual(metadata.findtext('{*}License'), 'extension/LICENSE.txt')
+            self.assertEqual(metadata.findtext('{*}Icon'), 'extension/' + p['icon'])
+            props = {item.get('Id'): item.get('Value') for item in metadata.findall('.//{*}Property')}
+            repo = p['repository']['url']
+            links = {'Source': repo, 'GitHub': repo, 'Getstarted': repo,
+                     'Support': p['bugs']['url'], 'Learn': p['homepage']}
+            for key, value in links.items():
+                self.assertEqual(props['Microsoft.VisualStudio.Services.Links.' + key], value)
+            self.assertEqual(props['Microsoft.VisualStudio.Services.Content.Pricing'], 'Free')
+            self.assertEqual(props['Microsoft.VisualStudio.Code.Engine'], p['engines']['vscode'])
+
+    def test_vsce_file_list_cannot_widen_the_reviewed_package(self):
+        path = self.root / 'package.json'
+        p = json.loads(path.read_text(encoding='utf-8'))
+        p['files'].append('out/**')
+        path.write_text(json.dumps(p), encoding='utf-8')
+        with self.assertRaisesRegex(vsix.PackageError, 'file list'):
+            vsix.build(self.root)
+
+    def test_marketplace_rejects_invalid_publisher_and_insecure_links(self):
+        path = self.root / 'package.json'
+        p = json.loads(path.read_text(encoding='utf-8'))
+        for change in [{'publisher': 'wrong_id'}, {'homepage': 'http://example.org'},
+                       {'bugs': {'url': 'file:///not-public'}}]:
+            with self.subTest(change=change), self.assertRaises(vsix.PackageError):
+                path.write_text(json.dumps({**p, **change}), encoding='utf-8')
+                vsix.build(self.root)
+
     def test_marketplace_links_and_offline_documentation(self):
         with ZipFile(vsix.build(self.root)) as archive:
             manifest = ET.fromstring(archive.read(vsix.MANIFEST))

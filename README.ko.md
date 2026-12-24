@@ -1,6 +1,6 @@
 # ![AI Session Dock — Codex와 Claude Code 세션을 한눈에](docs/banner.png)
 
-[VSIX 다운로드](https://github.com/mjkweon17/ai-session-dock/releases/latest) · [English](README.md) · [시작하기](#시작하기) · [FAQ](#자주-묻는-질문) · [사용법](docs/guide.ko.md) · [개인정보](PRIVACY.ko.md)
+[English](README.md) · [시작하기](#시작하기) · [FAQ](#자주-묻는-질문) · [사용법](docs/guide.ko.md) · [개인정보](PRIVACY.ko.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
 
 **어느 탭부터 확인하면 될까요?** VS Code 사이드바에서 Codex와 Claude Code의 로컬 세션을 함께 보세요. 내 답변을 기다리는 대화와 새 응답이 온 대화를 구분하고, 원래 탭에서 바로 이어갈 수 있습니다.
 
@@ -14,15 +14,18 @@
 
 ## 시작하기
 
-GitHub에서 설치 파일을 내려받으면 별도 빌드가 필요 없습니다. 아직 VS Code Marketplace에는 게시하지 않았습니다. 데스크톱 VS Code 1.100 이상에서 신뢰하는 작업 폴더를 여세요. Windows x64, macOS(Apple Silicon), Ubuntu x64에서 VSIX 설치와 활성화를 확인했습니다. WSL(Linux x64)에서는 로컬 도구 연동도 검증했습니다. [검증 범위 보기](docs/guide.ko.md#자동-검사)
+데스크톱 VS Code 1.100 이상에서 신뢰하는 작업 폴더를 여세요. Windows x64, macOS(Apple Silicon), Ubuntu x64에서 VSIX 설치와 활성화를 확인했습니다. WSL(Linux x64)에서는 로컬 도구 연동도 검증했습니다. [검증 범위 보기](docs/guide.ko.md#자동-검사)
 
 계정과 사용량의 자동 조회를 원치 않으면 **사이드바를 처음 열기 전에** `aiSessionDock.usageMode`를 `manual` 또는 `off`로 설정하세요. 기본값 `auto`에서는 사용량 패널을 접어도 사이드바가 보이면 서비스에 연결할 수 있습니다. MCP 연결을 허용하면 등록된 서버가 실행될 수 있습니다. [데이터 처리와 외부 연결 안내](PRIVACY.ko.md)
 
 1. **작업할 환경을 선택합니다.** WSL 창에서는 해당 배포판 안의 세션을 읽습니다. 그 창에 Codex 또는 Claude Code 확장을 설치하고 사용하는 도구에 로그인하세요. 한 가지만 설치해도 됩니다. GitHub Copilot 구독은 필요하지 않습니다.
-2. **설치 파일을 받습니다.** [최신 GitHub 릴리스](https://github.com/mjkweon17/ai-session-dock/releases/latest)의 **Assets**에서 이름이 `.vsix`로 끝나는 파일을 선택하세요. `Source code` 압축 파일은 개발용입니다.
-3. **VSIX를 설치합니다.** 사용할 VS Code 창에서 `F1`을 누르고 `Extensions: Install from VSIX...`를 실행한 뒤 내려받은 파일을 선택하세요. 확장 목록에서 <img src="media/icon.png" width="18" alt=""> **AI Session Dock**을 확인할 수 있습니다.
-4. **설치 환경을 확인합니다.** **AI Session Dock: 설치 환경 확인**을 실행하면 감지한 확장, 실행 파일, SDK가 표시됩니다. 로그인 여부는 확인하지 않습니다. 도구나 경로 설정을 바꿨다면 **Developer: Reload Window**를 실행하세요.
-5. **사이드바를 엽니다.** **AI Session Dock: 세션 표시**를 실행하세요. 제목을 누르면 대화를 이어갈 수 있고, **새 세션**을 누르면 새 대화를 시작합니다.
+2. **<img src="media/icon.png" width="18" alt=""> AI Session Dock을 설치합니다.** GitHub에서 보고 있다면 [VSIX 설치 방법](#github에서-설치)을 따라 하세요. Marketplace에서 `mjkweon17.ai-session-dock`을 보고 있다면 작업할 VS Code 창에서 **설치**를 누르세요.
+3. **설치 환경을 확인합니다.** `F1`을 누르고 **AI Session Dock: 설치 환경 확인**을 실행하면 감지한 확장, 실행 파일, SDK가 표시됩니다. 로그인 여부는 확인하지 않습니다. 도구나 경로 설정을 바꿨다면 **Developer: Reload Window**를 실행하세요.
+4. **사이드바를 엽니다.** **AI Session Dock: 세션 표시**를 실행하세요. 제목을 누르면 대화를 이어갈 수 있고, **새 세션**을 누르면 새 대화를 시작합니다.
+
+### GitHub에서 설치
+
+[최신 GitHub 릴리스](https://github.com/mjkweon17/ai-session-dock/releases/latest)의 **Assets**에서 이름이 `.vsix`로 끝나는 파일을 받으세요. 작업할 VS Code 창에서 `F1`을 누르고 `Extensions: Install from VSIX...`를 실행한 뒤 내려받은 파일을 선택하세요. 설치가 끝나면 위의 3단계부터 진행하세요.
 
 직접 빌드하려면 Node.js 24, npm, Python 3.10 이상을 준비하고 [소스 저장소](https://github.com/mjkweon17/ai-session-dock) 루트에서 `npm test`와 `npm run package`를 차례로 실행하세요. Windows에서 Python 실행 명령이 `py`라면 두 번째 명령 대신 `py -3 scripts/package.py`를 실행하세요.
 

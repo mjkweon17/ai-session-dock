@@ -1,6 +1,6 @@
 # ![AI Session Dock — Codex and Claude Code in one sidebar](docs/banner-en.png)
 
-[Download VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest) · [한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
 
 **Which tab needs you next?** AI Session Dock brings local Codex and Claude Code conversations into one VS Code sidebar. See which sessions need your input, find unread replies and jump back into the original editor tab.
 
@@ -14,15 +14,18 @@ Choose **Open Tabs** to narrow seven sessions to four. Add **Unread** to see the
 
 ## Quick start
 
-Install the prebuilt VSIX from GitHub Releases. AI Session Dock is not yet on the VS Code Marketplace. Use desktop VS Code 1.100 or newer in a trusted workspace. We verified VSIX installation and activation on Windows x64, macOS on Apple silicon and Ubuntu x64. We also tested local integrations in WSL (Linux x64). [See what the tests cover](docs/guide.md#automated-checks).
+Use desktop VS Code 1.100 or newer in a trusted workspace. We verified VSIX installation and activation on Windows x64, macOS on Apple silicon and Ubuntu x64. We also tested local integrations in WSL (Linux x64). [See what the tests cover](docs/guide.md#automated-checks).
 
 To avoid automatic account and usage checks, set `aiSessionDock.usageMode` to `manual` or `off` **before opening the sidebar**. The default `auto` can contact providers while the sidebar is visible, even with usage collapsed. MCP checks ask first and can start configured servers. [Review data and network access](PRIVACY.md).
 
 1. **Choose your environment.** Open the window where you work. A WSL window reads the history inside that distribution. Install the Codex or Claude Code extension there and sign in to the tool you use. Either tool works on its own. AI Session Dock does not require GitHub Copilot.
-2. **Download the installer.** Under **Assets** on the [latest GitHub release](https://github.com/mjkweon17/ai-session-dock/releases/latest), select the file ending in `.vsix`. The source archives are for developers.
-3. **Install the VSIX.** In the target VS Code window, press `F1`, run **Extensions: Install from VSIX...** and select the downloaded file. Look for <img src="media/icon.png" width="18" alt=""> **AI Session Dock** in Extensions.
-4. **Check the setup.** Run **AI Session Dock: Check Setup**. It detects local extensions, executables and SDK files without checking your login. After changing a path or provider, run **Developer: Reload Window**.
-5. **Open the sidebar.** Run **AI Session Dock: Show Sessions**. Click a title to resume, or choose **New Session** to start a conversation.
+2. **Install <img src="media/icon.png" width="18" alt=""> AI Session Dock.** On GitHub, follow the [VSIX installation steps](#install-from-github). If you're viewing the Marketplace listing for `mjkweon17.ai-session-dock`, select **Install** in the window where you work.
+3. **Check the setup.** Press `F1` and run **AI Session Dock: Check Setup**. It detects local extensions, executables and SDK files without checking your login. After changing a path or provider, run **Developer: Reload Window**.
+4. **Open the sidebar.** Run **AI Session Dock: Show Sessions**. Click a title to resume, or choose **New Session** to start a conversation.
+
+### Install from GitHub
+
+Under **Assets** on the [latest GitHub release](https://github.com/mjkweon17/ai-session-dock/releases/latest), download the file ending in `.vsix`. In your target VS Code window, press `F1`, run **Extensions: Install from VSIX...** and select the file. Continue with step 3 above.
 
 To build from source, use Node.js 24, npm and Python 3.10 or newer. Run `npm test` and then `npm run package` in the root of a [source checkout](https://github.com/mjkweon17/ai-session-dock). If Windows uses the Python launcher, run `py -3 scripts/package.py` in place of the second command.
 
