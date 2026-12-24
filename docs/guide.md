@@ -92,6 +92,13 @@ Run **AI Session Dock: Reset Local Session Dock Data…** to clear favorites, re
 - Details stay in memory for up to five minutes, then only a summary remains. Reopen the panel or press refresh for a fresh check. Delayed or failed checks may retry earlier on reopen. There is no continuous polling.
 - Results describe a separate connection check. Codex uses registrations effective for the selected folder. Claude uses user and local registrations, excluding project `.mcp.json` and claude.ai connectors. Environment differences can affect results. A connected server may still require permissions in a chat.
 
+## Automated checks
+
+[GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml) runs on pushes and pull requests to `main`. You can also start a run from the Actions tab. Two jobs run on Ubuntu with Node.js 24.
+
+- **Tests and VSIX** runs the Node tests, checks the package with Python 3.12 and builds the VSIX without publishing it. Optional tests that need locally installed Codex or Claude components skip on the hosted runner.
+- **Webview (Chromium)** tests the English and Korean interface with synthetic sessions, account limits and MCP results. It needs no provider credentials.
+
 ## Testing and regenerating the examples
 
 - Run `npm test` on Node.js 24. Optional integrations use synthetic sessions. Set `AI_SESSION_DOCK_TEST_CODEX` and `AI_SESSION_DOCK_TEST_CLAUDE` to the respective binary paths and `AI_SESSION_DOCK_TEST_CLAUDE_SDK` to the SDK’s `sdk.mjs`. Some checks skip if the corresponding local components are absent.

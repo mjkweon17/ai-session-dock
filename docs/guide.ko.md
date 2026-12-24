@@ -105,6 +105,13 @@
 - **연결**은 별도 조회에서 MCP 서버의 초기화가 확인됐다는 뜻입니다. 개별 편집기 세션의 실시간 상태나 연결 대상 서비스의 계정 권한은 다를 수 있습니다. 서버 설정, 인증 정보와 원본 오류는 화면에 보내지 않습니다.
 - Codex는 선택한 폴더에 적용되는 등록 정보를 확인합니다. Claude Code는 사용자 설정과 해당 폴더의 로컬 등록을 확인합니다. 저장소의 `.mcp.json`과 claude.ai 커넥터는 제외합니다. Claude 조회 환경은 필요한 변수만 전달하므로 셸 환경 변수에 의존하는 서버는 편집기와 결과가 다를 수 있습니다. **미등록**은 각 확인 범위에서 해당 이름을 찾지 못했다는 뜻입니다.
 
+## 자동 검사
+
+`main` 브랜치에 변경을 올리거나 `main`을 대상으로 풀 리퀘스트를 만들거나 갱신하면 [GitHub Actions](https://github.com/mjkweon17/ai-session-dock/actions/workflows/ci.yml)가 실행됩니다. Actions 탭에서 직접 실행할 수도 있습니다. 두 작업 모두 Ubuntu와 Node.js 24를 사용합니다.
+
+- **Tests and VSIX**는 Node 테스트와 Python 3.12 기반 패키지 검사를 실행하고 VSIX를 만듭니다. 설치 파일을 배포하지 않습니다. 로컬에 설치한 Codex나 Claude 구성 요소가 필요한 선택 검사는 GitHub 실행 환경에서 건너뜁니다.
+- **Webview (Chromium)**는 가상의 세션, 사용량, MCP 결과로 한국어와 영어 화면을 확인합니다. 도구 계정이나 인증 정보는 필요하지 않습니다.
+
 ## 테스트와 소개 화면 재생성
 
 - Node 24에서 `npm test`를 실행합니다. 설치된 SDK가 있으면 임시 Claude 대화 검증도 실행합니다. `AI_SESSION_DOCK_TEST_CODEX`에 Codex 바이너리의 절대 경로를 지정하면 임시 Codex 환경의 통합 테스트를 포함합니다.
