@@ -99,7 +99,7 @@ Run **AI Session Dock: Reset Local Session Dock Data…** to clear favorites, re
 - **Tests and VSIX** runs the Node.js 24 tests, checks package contents with Python 3.12 and builds the VSIX. It skips tests that require local Codex or Claude components.
 - **VS Code and Chromium** installs the VSIX built from the same commit in a temporary desktop VS Code profile. It opens the sidebar in a folder with spaces and Korean characters, refreshes the list and toggles privacy mode. A separate Chromium test exercises the English and Korean interfaces with fictional sessions, usage and MCP results.
 
-CI does not publish the extension or test signed-in conversations, live usage or personal MCP servers. Version 1.12.2 includes fixes for session folder monitoring on macOS and Windows path matching that are missing from the 1.12.1 release.
+CI uses synthetic data and skips signed-in conversations, live usage and personal MCP servers. The [Release workflow](https://github.com/mjkweon17/ai-session-dock/actions/workflows/release.yml) runs CI on every push to `main`. A version increase triggers publication after all checks pass. Pull requests and ordinary edits only run tests. [Release instructions](https://github.com/mjkweon17/ai-session-dock/blob/main/RELEASING.md)
 
 To repeat the installation check locally, build the VSIX, run `npm install --no-save --package-lock=false --ignore-scripts @vscode/test-electron@4.0.0` and run `node test/vscode.cjs` from the project root. On headless Linux use `xvfb-run -a node test/vscode.cjs`.
 

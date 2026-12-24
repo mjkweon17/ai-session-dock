@@ -36,7 +36,11 @@
     "virtualWorkspaces": { "supported": false }
   },
   "main": "./src/extension.js",
-  "scripts": { "test": "node --test test/*.test.js", "package": "python3 scripts/package.py" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "python3 scripts/package.py",
+    "bump": "python3 scripts/version.py"
+  },
   "contributes": {
     "configuration": {
       "title": "AI Session Dock",

@@ -1,6 +1,6 @@
 # ![AI Session Dock — Codex와 Claude Code 세션을 한눈에](docs/banner.png)
 
-[English](README.md) · [시작하기](#시작하기) · [FAQ](#자주-묻는-질문) · [사용법](docs/guide.ko.md) · [개인정보](PRIVACY.ko.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
+[Marketplace에서 설치](https://marketplace.visualstudio.com/items?itemName=mjkweon17.ai-session-dock) · [English](README.md) · [시작하기](#시작하기) · [FAQ](#자주-묻는-질문) · [사용법](docs/guide.ko.md) · [개인정보](PRIVACY.ko.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
 
 **어느 탭부터 확인하면 될까요?** VS Code 사이드바에서 Codex와 Claude Code의 로컬 세션을 함께 보세요. 내 답변을 기다리는 대화와 새 응답이 온 대화를 구분하고, 원래 탭에서 바로 이어갈 수 있습니다.
 
@@ -19,7 +19,7 @@
 계정과 사용량의 자동 조회를 원치 않으면 **사이드바를 처음 열기 전에** `aiSessionDock.usageMode`를 `manual` 또는 `off`로 설정하세요. 기본값 `auto`에서는 사용량 패널을 접어도 사이드바가 보이면 서비스에 연결할 수 있습니다. MCP 연결을 허용하면 등록된 서버가 실행될 수 있습니다. [데이터 처리와 외부 연결 안내](PRIVACY.ko.md)
 
 1. **작업할 환경을 선택합니다.** WSL 창에서는 해당 배포판 안의 세션을 읽습니다. 그 창에 Codex 또는 Claude Code 확장을 설치하고 사용하는 도구에 로그인하세요. 한 가지만 설치해도 됩니다. GitHub Copilot 구독은 필요하지 않습니다.
-2. **<img src="media/icon.png" width="18" alt=""> AI Session Dock을 설치합니다.** GitHub에서 보고 있다면 [VSIX 설치 방법](#github에서-설치)을 따라 하세요. Marketplace에서 `mjkweon17.ai-session-dock`을 보고 있다면 작업할 VS Code 창에서 **설치**를 누르세요.
+2. **<img src="media/icon.png" width="18" alt=""> AI Session Dock을 설치합니다.** 작업할 VS Code 창의 확장 목록에서 `mjkweon17.ai-session-dock`을 검색하고 **설치**를 누르세요. [GitHub에서 VSIX를 받아 설치](#github에서-설치)할 수도 있습니다.
 3. **설치 환경을 확인합니다.** `F1`을 누르고 **AI Session Dock: 설치 환경 확인**을 실행하면 감지한 확장, 실행 파일, SDK가 표시됩니다. 로그인 여부는 확인하지 않습니다. 도구나 경로 설정을 바꿨다면 **Developer: Reload Window**를 실행하세요.
 4. **사이드바를 엽니다.** **AI Session Dock: 세션 표시**를 실행하세요. 제목을 누르면 대화를 이어갈 수 있고, **새 세션**을 누르면 새 대화를 시작합니다.
 

@@ -1,8 +1,11 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      release_mode:
+        type: string
+        default: ci
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -40,10 +43,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Simulate the next patch in this checkout
+        if: inputs.release_mode == 'preview'
+        run: python -B scripts/version.py patch
+      - name: Check version and privacy notice headers
+        run: python -B scripts/version.py --check
       - name: Test sessions, providers and sidebar
         run: npm test
-      - name: Test package contents and privacy checks
-        run: python -B test/package_test.py
+      - name: Test packaging, privacy and releases
+        run: python -B -m unittest discover -s test -p "*_test.py"
       - name: Build and inspect the VSIX
         run: python scripts/package.py
 
@@ -68,6 +76,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Simulate the next patch in this checkout
+        if: inputs.release_mode == 'preview'
+        run: python -B scripts/version.py patch
       - name: Build the VSIX from this checkout
         run: python scripts/package.py
       - name: Install and activate the VSIX in VS Code
@@ -91,3 +102,18 @@ jobs:
       - name: Test English and Korean webviews with synthetic sessions
         if: ${{ !cancelled() }}
         run: node test/browser.cjs
+      - name: Keep the Ubuntu VSIX that passed installation
+        if: runner.os == 'Linux' && (inputs.release_mode == 'preview' || inputs.release_mode == 'publish')
+        run: |
+          mkdir dist
+          cp mjkweon17.ai-session-dock-*.vsix dist/
+          cd dist
+          sha256sum *.vsix | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux' && (inputs.release_mode == 'preview' || inputs.release_mode == 'publish')
+        with:
+          name: ${{ inputs.release_mode }}-vsix
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

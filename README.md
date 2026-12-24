@@ -1,6 +1,6 @@
 # ![AI Session Dock — Codex and Claude Code in one sidebar](docs/banner-en.png)
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
+[Install from Marketplace](https://marketplace.visualstudio.com/items?itemName=mjkweon17.ai-session-dock) · [한국어](README.ko.md) · [Quick start](#quick-start) · [FAQ](#faq) · [Guide](docs/guide.md) · [Privacy](PRIVACY.md) · [GitHub VSIX](https://github.com/mjkweon17/ai-session-dock/releases/latest)
 
 **Which tab needs you next?** AI Session Dock brings local Codex and Claude Code conversations into one VS Code sidebar. See which sessions need your input, find unread replies and jump back into the original editor tab.
 
@@ -19,7 +19,7 @@ Use desktop VS Code 1.100 or newer in a trusted workspace. We verified VSIX inst
 To avoid automatic account and usage checks, set `aiSessionDock.usageMode` to `manual` or `off` **before opening the sidebar**. The default `auto` can contact providers while the sidebar is visible, even with usage collapsed. MCP checks ask first and can start configured servers. [Review data and network access](PRIVACY.md).
 
 1. **Choose your environment.** Open the window where you work. A WSL window reads the history inside that distribution. Install the Codex or Claude Code extension there and sign in to the tool you use. Either tool works on its own. AI Session Dock does not require GitHub Copilot.
-2. **Install <img src="media/icon.png" width="18" alt=""> AI Session Dock.** On GitHub, follow the [VSIX installation steps](#install-from-github). If you're viewing the Marketplace listing for `mjkweon17.ai-session-dock`, select **Install** in the window where you work.
+2. **Install <img src="media/icon.png" width="18" alt=""> AI Session Dock.** Search for `mjkweon17.ai-session-dock` in Extensions and select **Install** in the window where you work. You can also [install the VSIX from GitHub](#install-from-github).
 3. **Check the setup.** Press `F1` and run **AI Session Dock: Check Setup**. It detects local extensions, executables and SDK files without checking your login. After changing a path or provider, run **Developer: Reload Window**.
 4. **Open the sidebar.** Run **AI Session Dock: Show Sessions**. Click a title to resume, or choose **New Session** to start a conversation.
 

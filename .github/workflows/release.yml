@@ -1,0 +1,156 @@
+name: Release
+run-name: ${{ github.event_name == 'push' && 'Test main and release version bumps' || inputs.operation }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preview the next patch, check the publisher connection, or publish the current version
+        type: choice
+        options: [preview, verify-auth, publish]
+        default: preview
+      version:
+        description: For publish only, enter the exact version from package.json
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# Preserve the order of consecutive version bumps while Marketplace validates them.
+concurrency:
+  group: release-${{ github.ref }}
+  queue: max
+
+jobs:
+  plan:
+    if: github.repository == 'mjkweon17/ai-session-dock' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          OPERATION: ${{ inputs.operation }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          python3 -B scripts/release.py plan
+          cat "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+  checks:
+    needs: plan
+    if: needs.plan.outputs.mode != 'verify-auth'
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_mode: ${{ needs.plan.outputs.mode }}
+
+  preview:
+    needs: [plan, checks]
+    if: needs.plan.outputs.mode == 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preview-vsix
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .github/vsce --ignore-scripts --no-fund --no-audit
+      - name: Verify package and compare public versions without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 -B scripts/release.py preview
+          cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+  marketplace:
+    needs: [plan, checks]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'verify-auth' ||
+       (needs.plan.outputs.mode == 'publish' && needs.checks.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .github/vsce --ignore-scripts --no-fund --no-audit
+      - name: Verify Trusted Publishing without submitting a package
+        if: needs.plan.outputs.mode == 'verify-auth'
+        working-directory: .github/vsce
+        run: |
+          node <<'NODE'
+          // The pinned vsce CLI has no auth-only OIDC command. Discard the credential.
+          const { getOIDCCredential } = require('@vscode/vsce/out/oidc');
+          getOIDCCredential('mjkweon17').then(
+            () => console.log('Marketplace token exchange succeeded. No VSIX submitted.'),
+            () => { console.error('Check the Marketplace policy for release.yml and environment marketplace.'); process.exitCode = 1; }
+          );
+          NODE
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.mode == 'publish'
+        with:
+          name: publish-vsix
+          path: dist
+      - name: Submit once and wait for Marketplace verification
+        id: publish
+        if: needs.plan.outputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 -B scripts/release.py marketplace
+          echo "digest=$(cut -d' ' -f1 dist/SHA256SUMS)" >> "$GITHUB_OUTPUT"
+
+  github-release:
+    needs: [plan, marketplace]
+    if: needs.plan.outputs.mode == 'publish' && needs.marketplace.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publish-vsix
+          path: dist
+      - name: Release the Marketplace-verified VSIX at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          MARKETPLACE_SHA: ${{ needs.marketplace.outputs.digest }}
+        run: |
+          test -n "$MARKETPLACE_SHA"
+          test "$MARKETPLACE_SHA" = "$(cut -d' ' -f1 dist/SHA256SUMS)"
+          python3 -B scripts/release.py github
+          cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"

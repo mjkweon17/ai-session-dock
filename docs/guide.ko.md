@@ -112,7 +112,7 @@
 - **Tests and VSIX**는 Node.js 24 테스트와 Python 3.12 패키지 검사를 실행하고 VSIX를 만듭니다. 로컬 Codex나 Claude 구성 요소가 필요한 검사는 건너뜁니다.
 - **VS Code and Chromium**은 같은 커밋에서 만든 VSIX를 데스크톱 VS Code의 임시 프로필에 설치합니다. 한글과 공백이 있는 작업 폴더에서 사이드바 열기, 새로고침, 개인정보 보호 모드 전환을 확인합니다. 별도로 Chromium에서 가상의 세션, 사용량, MCP 결과를 이용해 한국어와 영어 화면을 검사합니다.
 
-자동 검사에서는 확장을 배포하지 않습니다. 실제 계정으로 대화하거나 사용량을 조회하고 개인 MCP 서버에 연결하는 동작도 제외합니다. 1.12.2에서는 1.12.1에 있던 macOS의 세션 폴더 감시 문제와 Windows의 경로 비교 문제를 수정했습니다.
+자동 검사는 예시 데이터를 사용합니다. 실제 계정으로 대화하거나 사용량을 조회하고 개인 MCP 서버에 연결하는 동작은 제외합니다. [Release 워크플로](https://github.com/mjkweon17/ai-session-dock/actions/workflows/release.yml)는 `main`에 변경을 올릴 때마다 검사를 실행합니다. 버전을 올리면 모든 검사를 통과한 뒤 배포합니다. 풀 리퀘스트와 버전 변경이 없는 작업은 검사만 실행합니다. [배포 안내](https://github.com/mjkweon17/ai-session-dock/blob/main/RELEASING.md#한국어)
 
 로컬에서 설치 검사를 재현하려면 먼저 VSIX를 빌드하세요. 저장소 루트에서 `npm install --no-save --package-lock=false --ignore-scripts @vscode/test-electron@4.0.0`을 실행한 뒤 `node test/vscode.cjs`를 실행하세요. 화면이 없는 Linux 환경에서는 `xvfb-run -a node test/vscode.cjs`를 사용하세요.
 
